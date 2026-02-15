@@ -31,6 +31,7 @@ Work through them without AI tools — that's the interview constraint.
 | 09 | KV Cache | Inference-time KV caching | 15 min |
 | 10 | Gradient Accumulation | Correct accumulation loop | 10 min |
 | 11 | RL for LLMs | GAE, PPO clip, reward model, DPO, GRPO | 15 min |
+| 12 | Sutton & Barto | Bandits, DP, MC, TD, SARSA, Q-learning, Dyna-Q | 20 min |
 
 ### How to practice
 
@@ -40,6 +41,14 @@ Work through them without AI tools — that's the interview constraint.
 4. Check solution only if stuck: `solutions/01_tensor_ops.py`
 
 **Simulate interview conditions:** Pick 3-4 exercises, set a 60-minute timer.
+
+### Check your progress
+
+```bash
+python score.py
+```
+
+This shows a scoreboard with problems solved per chapter. A problem counts as solved only when all its tests pass.
 
 ### Theory Review
 
