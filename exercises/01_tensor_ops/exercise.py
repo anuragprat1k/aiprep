@@ -33,7 +33,10 @@ def softmax(x: torch.Tensor, dim: int = -1) -> torch.Tensor:
         Tensor of same shape as x with softmax applied along dim.
         Each slice along dim should sum to 1.0.
     """
-    raise NotImplementedError()
+    x_max = x.max(dim=dim, keepdim=True).values  
+    # x is a, b, c, x_max is a, 1, c. When we do x-x_max, latter is broadcasted
+    x_exp = torch.exp(x - x_max)
+    return x_exp / torch.sum(x_exp, dim=dim, keepdim=True)
 
 
 def layer_norm(
@@ -54,6 +57,10 @@ def layer_norm(
         2. Normalize: x_hat = (x - mean) / sqrt(variance + eps)
         3. If weight and bias are provided, apply affine transform:
            output = weight * x_hat + bias
+    
+    x_mean, x_var = x.mean(dim=normalized_shape, keepdim=True), x.var(dim=normalized_shape, keepdim=True)
+    x_hat = (x - x_mean) / torch.sqrt(x_var + eps)
+    return weight * x_hat + bias
 
     The eps term prevents division by zero when variance is very small.
 
@@ -74,7 +81,15 @@ def layer_norm(
         >>> out.shape
         torch.Size([2, 3, 768])
     """
-    raise NotImplementedError()
+    num_dims = len(normalized_shape)
+    dims = tuple(range(-num_dims, 0))
+    x_mean, x_var = x.mean(dim=dims, keepdim=True), x.var(dim=dims, unbiased=False, keepdim=True)
+    x_hat = (x - x_mean) / torch.sqrt(x_var + eps)
+    if weight is not None:
+        x_hat = weight * x_hat
+    if bias is not None:
+        x_hat = x_hat + bias
+    return x_hat
 
 
 def rms_norm(
@@ -103,7 +118,8 @@ def rms_norm(
     Reference:
         "Root Mean Square Layer Normalization" (Zhang & Sennrich, 2019)
     """
-    raise NotImplementedError()
+    rms = torch.sqrt(x.pow(2).mean(dim=-1, keepdim=True) + eps)
+    return x / rms * weight
 
 
 def batched_matrix_multiply(A: torch.Tensor, B: torch.Tensor) -> torch.Tensor:
@@ -136,4 +152,4 @@ def batched_matrix_multiply(A: torch.Tensor, B: torch.Tensor) -> torch.Tensor:
         >>> batched_matrix_multiply(A, B).shape
         torch.Size([5, 3, 2])
     """
-    raise NotImplementedError()
+    return torch.matmul(A, B)

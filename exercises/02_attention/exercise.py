@@ -36,6 +36,19 @@ def scaled_dot_product_attention(
         3. Apply softmax to get attention weights
         4. Apply dropout to attention weights (if provided)
         5. Compute output: output = weights @ V
+    
+    d_k = query.shape[-1]
+    scores = query @ key.transpose() / torch.sqrt(d_k) # seq_len_q x seq_len_k
+    scores = torch.where(mask == 1, scores, 1e-9)
+    attn = torch.sofmax(scores)
+    if dropout:
+        attn = dropout(attn)
+    output = attn @ value
+    return output
+
+
+    seq_len_q x d_k -> d_k x d_v 
+
 
     Masking convention:
         - mask contains True/1 for positions to KEEP and False/0 for positions to MASK OUT
@@ -55,7 +68,17 @@ def scaled_dot_product_attention(
         output: (batch, num_heads, seq_len_q, d_v)
         attention_weights: (batch, num_heads, seq_len_q, seq_len_k)
     """
-    raise NotImplementedError()
+    d_k = query.shape[-1]
+    scores = query @ key.transpose(-2, -1) / math.sqrt(d_k) # seq_len_q x seq_len_k
+    if mask is not None:
+        # scores = torch.where(mask == 0, -1e-9, scores)
+        scores = scores.masked_fill(mask == 0, -1e9)
+    # attn = torch.sofmax(scores, dim = -1)
+    attn = F.softmax(scores, dim=-1)
+    if dropout:
+        attn = dropout(attn)
+    output = attn @ value
+    return output, attn
 
 
 class MultiHeadAttention(nn.Module):
@@ -99,7 +122,17 @@ class MultiHeadAttention(nn.Module):
             AssertionError: If d_model is not divisible by num_heads.
         """
         super().__init__()
-        raise NotImplementedError()
+        assert d_model % num_heads == 0, "d_model indivisible by num_heads"
+        
+        self.d_model = d_model
+        self.d_k = d_model // num_heads
+        self.num_heads = num_heads
+
+        self.W_q = nn.Linear(d_model, d_model)
+        self.W_k = nn.Linear(d_model, d_model)
+        self.W_v = nn.Linear(d_model, d_model)
+        self.W_o = nn.Linear(d_model, d_model)
+        self.dropout = nn.Dropout(dropout) if dropout > 0.0 else None
 
     def forward(
         self,
@@ -129,4 +162,25 @@ class MultiHeadAttention(nn.Module):
         Returns:
             output: (batch, seq_len_q, d_model)
         """
-        raise NotImplementedError()
+        batch_size = query.size(0)
+
+        # 1. 
+        q, k, v = self.W_q(query), self.W_k(key), self.W_v(value)
+
+        # 2.
+        q = q.view(batch_size, -1, self.num_heads, self.d_k).transpose(1, 2)
+        k = k.view(batch_size, -1, self.num_heads, self.d_k).transpose(1, 2)
+        v = v.view(batch_size, -1, self.num_heads, self.d_k).transpose(1, 2)
+
+        # 3. 
+        output, attention = scaled_dot_product_attention(
+            query=q, key=k, value=v, mask=mask, dropout=self.dropout
+        )
+
+        # 4. Reshape back: (batch, num_heads, seq_len, d_k) -> (batch, seq_len, d_model)
+            #    Hint: transpose dims 1,2 then use contiguous().view(...)
+            # output: (batch, num_heads, seq_len_q, d_v)
+        output = (output.transpose(1, 2).contiguous().view(batch_size, -1, self.d_model))
+
+        # 5. Apply output projection W_o batch, d_model, d_model x batch, seq_len, d_model
+        return self.W_o(output)

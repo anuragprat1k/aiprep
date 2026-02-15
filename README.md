@@ -6,6 +6,8 @@ components, tensor manipulation, and performance-focused problems.
 ## Setup
 
 ```bash
+python3 -m venv .venv
+source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
@@ -28,6 +30,7 @@ Work through them without AI tools — that's the interview constraint.
 | 08 | Loss Functions | Cross-entropy, label smoothing, KL div | 10 min |
 | 09 | KV Cache | Inference-time KV caching | 15 min |
 | 10 | Gradient Accumulation | Correct accumulation loop | 10 min |
+| 11 | RL for LLMs | GAE, PPO clip, reward model, DPO, GRPO | 15 min |
 
 ### How to practice
 
@@ -54,7 +57,7 @@ Work through them without AI tools — that's the interview constraint.
 - Hours 3-4: Exercises 05-08 (timed, interview-style)
 - Hours 5-6: Theory quiz self-test
 - Hours 7-8: System design practice
-- Hours 9-10: Exercises 09-10 + revisit weak areas
+- Hours 9-10: Exercises 09-11 + revisit weak areas
 - Hours 11-12: Presentation outline drafting
 
 **Return flight (12h):**
