@@ -22,6 +22,8 @@ from tests.conftest import _import_exercise
 _mod = _import_exercise("02_attention")
 scaled_dot_product_attention = _mod.scaled_dot_product_attention
 MultiHeadAttention = _mod.MultiHeadAttention
+GroupedQueryAttention = _mod.GroupedQueryAttention
+MultiHeadLatentAttention = _mod.MultiHeadLatentAttention
 
 
 # ============================================================================
@@ -194,4 +196,151 @@ class TestMultiHeadAttention:
         actual_params = sum(p.numel() for p in mha.parameters())
         assert actual_params == expected_params, (
             f"Expected {expected_params} parameters, got {actual_params}"
+        )
+
+
+# ============================================================================
+# Grouped-Query Attention Tests
+# ============================================================================
+
+
+class TestGroupedQueryAttention:
+    """Tests for the GroupedQueryAttention module."""
+
+    def test_output_shape(self):
+        """Output shape should be (batch, seq_len, d_model)."""
+        gqa = GroupedQueryAttention(d_model=64, num_heads=8, num_kv_heads=2)
+        x = torch.randn(2, 10, 64)
+        output = gqa(x, x, x)
+        assert output.shape == (2, 10, 64)
+
+    def test_num_kv_heads_1_is_mqa(self):
+        """With num_kv_heads=1, GQA degenerates to Multi-Query Attention."""
+        gqa = GroupedQueryAttention(d_model=64, num_heads=8, num_kv_heads=1)
+        x = torch.randn(2, 10, 64)
+        output = gqa(x, x, x)
+        assert output.shape == (2, 10, 64)
+        # K, V projections should have (d_model * d_k) = (64 * 8) = 512 params + 8 bias
+        d_k = 64 // 8  # 8
+        kv_params = sum(p.numel() for name, p in gqa.named_parameters()
+                        if 'W_k' in name or 'W_v' in name)
+        expected_kv_params = 2 * (64 * d_k + d_k)  # 2 layers, each (d_model, d_k) + bias
+        assert kv_params == expected_kv_params
+
+    def test_num_kv_heads_equals_num_heads_is_mha(self):
+        """With num_kv_heads == num_heads, GQA should match MHA parameter count."""
+        d_model, num_heads = 64, 8
+        gqa = GroupedQueryAttention(d_model=d_model, num_heads=num_heads, num_kv_heads=num_heads)
+        mha = MultiHeadAttention(d_model=d_model, num_heads=num_heads)
+        gqa_params = sum(p.numel() for p in gqa.parameters())
+        mha_params = sum(p.numel() for p in mha.parameters())
+        assert gqa_params == mha_params, (
+            f"GQA with num_kv_heads==num_heads should have same param count as MHA. "
+            f"GQA: {gqa_params}, MHA: {mha_params}"
+        )
+
+    def test_kv_cache_size_reduction(self):
+        """K,V projection parameters should be smaller than MHA's."""
+        d_model, num_heads, num_kv_heads = 128, 8, 2
+        gqa = GroupedQueryAttention(d_model=d_model, num_heads=num_heads, num_kv_heads=num_kv_heads)
+        mha = MultiHeadAttention(d_model=d_model, num_heads=num_heads)
+
+        gqa_kv_params = sum(p.numel() for name, p in gqa.named_parameters()
+                            if 'W_k' in name or 'W_v' in name)
+        mha_kv_params = sum(p.numel() for name, p in mha.named_parameters()
+                            if 'W_k' in name or 'W_v' in name)
+        assert gqa_kv_params < mha_kv_params, (
+            f"GQA KV params ({gqa_kv_params}) should be less than MHA KV params ({mha_kv_params})"
+        )
+
+    def test_divisibility_assertion(self):
+        """num_heads must be divisible by num_kv_heads."""
+        with pytest.raises((AssertionError, ValueError)):
+            GroupedQueryAttention(d_model=64, num_heads=8, num_kv_heads=3)
+
+    def test_gradients_flow(self):
+        """Gradients should flow through the GQA module."""
+        gqa = GroupedQueryAttention(d_model=64, num_heads=8, num_kv_heads=2)
+        x = torch.randn(2, 10, 64, requires_grad=True)
+        output = gqa(x, x, x)
+        loss = output.sum()
+        loss.backward()
+        assert x.grad is not None
+        assert x.grad.shape == x.shape
+
+    def test_with_causal_mask(self):
+        """GQA with a causal mask should not produce NaN/Inf."""
+        d_model, num_heads, seq_len = 64, 8, 10
+        gqa = GroupedQueryAttention(d_model=d_model, num_heads=num_heads, num_kv_heads=2)
+        x = torch.randn(2, seq_len, d_model)
+        causal_mask = torch.tril(torch.ones(seq_len, seq_len)).unsqueeze(0).unsqueeze(0)
+        output = gqa(x, x, x, mask=causal_mask)
+        assert output.shape == (2, seq_len, d_model)
+        assert not torch.any(torch.isnan(output))
+        assert not torch.any(torch.isinf(output))
+
+
+# ============================================================================
+# Multi-Head Latent Attention Tests
+# ============================================================================
+
+
+class TestMultiHeadLatentAttention:
+    """Tests for the MultiHeadLatentAttention module."""
+
+    def test_output_shape(self):
+        """Output shape should be (batch, seq_len, d_model)."""
+        mla = MultiHeadLatentAttention(d_model=64, num_heads=4, d_compress=16)
+        x = torch.randn(2, 10, 64)
+        output = mla(x, x, x)
+        assert output.shape == (2, 10, 64)
+
+    def test_latent_is_smaller(self):
+        """The down-projection should produce a smaller latent dimension."""
+        d_model, d_compress = 128, 32
+        mla = MultiHeadLatentAttention(d_model=d_model, num_heads=8, d_compress=d_compress)
+        # W_down_kv should be (d_model, d_compress) — much smaller than (d_model, d_model)
+        down_params = sum(p.numel() for name, p in mla.named_parameters()
+                          if 'W_down_kv' in name)
+        # d_model * d_compress + d_compress (weight + bias)
+        expected = d_model * d_compress + d_compress
+        assert down_params == expected, (
+            f"W_down_kv should have {expected} params, got {down_params}"
+        )
+
+    def test_gradients_flow(self):
+        """Gradients should flow through the MLA module."""
+        mla = MultiHeadLatentAttention(d_model=64, num_heads=4, d_compress=16)
+        x = torch.randn(2, 10, 64, requires_grad=True)
+        output = mla(x, x, x)
+        loss = output.sum()
+        loss.backward()
+        assert x.grad is not None
+        assert x.grad.shape == x.shape
+
+    def test_with_causal_mask(self):
+        """MLA with a causal mask should not produce NaN/Inf."""
+        d_model, num_heads, seq_len = 64, 4, 10
+        mla = MultiHeadLatentAttention(d_model=d_model, num_heads=num_heads, d_compress=16)
+        x = torch.randn(2, seq_len, d_model)
+        causal_mask = torch.tril(torch.ones(seq_len, seq_len)).unsqueeze(0).unsqueeze(0)
+        output = mla(x, x, x, mask=causal_mask)
+        assert output.shape == (2, seq_len, d_model)
+        assert not torch.any(torch.isnan(output))
+        assert not torch.any(torch.isinf(output))
+
+    def test_compression_ratio(self):
+        """MLA should have fewer KV-path params than standard MHA projections."""
+        d_model, d_compress = 128, 32
+        mla = MultiHeadLatentAttention(d_model=d_model, num_heads=8, d_compress=d_compress)
+
+        # MLA KV path: W_down_kv (d_model -> d_compress) + W_up_k + W_up_v (d_compress -> d_model)
+        mla_kv_params = sum(
+            p.numel() for name, p in mla.named_parameters()
+            if any(k in name for k in ['W_down_kv', 'W_up_k', 'W_up_v'])
+        )
+        # MHA KV path: W_k + W_v (d_model -> d_model each)
+        mha_kv_params = 2 * (d_model * d_model + d_model)
+        assert mla_kv_params < mha_kv_params, (
+            f"MLA KV params ({mla_kv_params}) should be less than MHA KV params ({mha_kv_params})"
         )
