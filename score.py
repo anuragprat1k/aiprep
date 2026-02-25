@@ -18,6 +18,18 @@ import sys
 import pytest
 
 
+# ANSI color codes (disabled when not writing to a terminal)
+def _supports_color() -> bool:
+    return hasattr(sys.stdout, "isatty") and sys.stdout.isatty()
+
+
+GREEN  = "\033[32m"
+YELLOW = "\033[33m"
+DIM    = "\033[2m"
+BOLD   = "\033[1m"
+RESET  = "\033[0m"
+
+
 EXERCISE_NAMES = {
     "01": "Tensor Ops",
     "02": "Attention",
@@ -103,7 +115,15 @@ def _bar(passed: int, total: int) -> str:
         pct = passed / total
     filled = round(BAR_WIDTH * pct)
     empty = BAR_WIDTH - filled
-    return "#" * filled + "." * empty + f" {pct:>4.0%}"
+    if not _supports_color():
+        return "#" * filled + "." * empty + f" {pct:>4.0%}"
+    if filled == BAR_WIDTH:
+        bar = GREEN + "#" * filled + RESET
+    elif filled > 0:
+        bar = GREEN + "#" * filled + RESET + DIM + "." * empty + RESET
+    else:
+        bar = DIM + "." * empty + RESET
+    return bar + f" {pct:>4.0%}"
 
 
 def main():
@@ -134,9 +154,14 @@ def main():
     )
     sep = "-" * col_num + "|" + "-" * col_name + "|" + "-" * col_prob + "|" + "-" * col_tests + "|" + "-" * col_bar
 
+    use_color = _supports_color()
+
+    def _colorize(text: str, color: str) -> str:
+        return color + text + RESET if use_color and color else text
+
     print()
-    print("Exercise Progress")
-    print("=================")
+    print(_colorize("Exercise Progress", BOLD))
+    print(_colorize("=================", BOLD))
     print()
     print(header)
     print(sep)
@@ -163,25 +188,38 @@ def main():
         prob_str = f"{ps}/{pt}"
         test_str = f"{ts}/{tt}"
         bar = _bar(ps, pt)
-        print(
+
+        if use_color:
+            if pt > 0 and ps == pt:
+                row_color = GREEN
+            elif ps > 0:
+                row_color = YELLOW
+            else:
+                row_color = ""
+        else:
+            row_color = ""
+
+        row_text = (
             f" {num} "
             f"| {name:<{col_name - 2}}"
             f"| {prob_str:>{col_prob - 2}} "
             f"| {test_str:>{col_tests - 2}} "
-            f"| {bar}"
+            f"| "
         )
+        print(_colorize(row_text, row_color) + bar)
 
     print(sep)
     prob_str = f"{total_prob_solved}/{total_prob}"
     test_str = f"{total_tests_passed}/{total_tests}"
     bar = _bar(total_prob_solved, total_prob)
-    print(
+    total_text = (
         f"{'':>{col_num - 1}} "
         f"| {'TOTAL':<{col_name - 2}}"
         f"| {prob_str:>{col_prob - 2}} "
         f"| {test_str:>{col_tests - 2}} "
-        f"| {bar}"
+        f"| "
     )
+    print(_colorize(total_text, BOLD) + bar)
     print()
 
 
