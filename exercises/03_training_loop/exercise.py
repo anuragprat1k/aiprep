@@ -186,4 +186,25 @@ def train_step(
             'loss': float -- the scalar loss value for this step
             'grad_norm': float -- the total gradient L2 norm (before optimizer.step)
     """
-    raise NotImplementedError()
+    model.train()
+    optimizer.zero_grad()
+    input_ids = batch['input_ids'].to(device)
+    labels = batch['labels'].to(device)
+    if scaler is None:
+        logits = model(input_ids)
+        # F.cross_entropy expects 2D inputs of shape (N,C) and (N,)
+        loss = F.cross_entropy(logits.permute(0,2,1), labels)
+        loss.backward()
+        norm = compute_gradient_norm(model)
+        optimizer.step()
+    else:
+        with torch.cuda.amp.autocast():
+            logits = model(input_ids)
+            loss = F.cross_entropy(logits.permute(0,2,1), labels)
+        scaler.scale(loss).backward()
+        scaler.unscale_(optimizer) 
+        norm = compute_gradient_norm(model)
+        scaler.step(optimizer)
+        scaler.update()
+    
+    return {'loss': loss.item(), 'grad_norm': norm}

@@ -70,7 +70,8 @@ class KVCache:
             head_dim: Dimension per attention head.
             num_layers: Number of transformer layers.
         """
-        raise NotImplementedError()
+        self.k_cache = torch.zeros((num_layers, max_batch_size, num_heads, max_seq_len, head_dim))
+        self.v_cache = torch.zeros((num_layers, max_batch_size, num_heads, max_seq_len, head_dim))
 
     def update(
         self,
@@ -105,11 +106,15 @@ class KVCache:
             Tuple of (cached_keys, cached_values), each with shape:
                 (batch, num_heads, start_pos + seq_len, head_dim)
         """
-        raise NotImplementedError()
+        seq_len = key.shape[2]
+        self.k_cache[layer_idx, :, :, start_pos:start_pos+seq_len, :] = key
+        self.v_cache[layer_idx, :, :, start_pos:start_pos+seq_len, :] = value
+        return self.k_cache[layer_idx, :, :, :start_pos+seq_len, :], self.v_cache[layer_idx, :, :, :start_pos+seq_len, :]
 
     def reset(self):
         """Clear the cache by zeroing out all stored keys and values."""
-        raise NotImplementedError()
+        self.k_cache.zero_()
+        self.v_cache.zero_()
 
 
 class CachedAttention(nn.Module):
@@ -140,7 +145,13 @@ class CachedAttention(nn.Module):
             num_heads: Number of attention heads.
         """
         super().__init__()
-        raise NotImplementedError()
+        self.d_model = d_model
+        self.num_heads = num_heads
+        self.d_k = d_model // num_heads
+        self.W_q = nn.Linear(d_model, d_model)
+        self.W_k = nn.Linear(d_model, d_model)
+        self.W_v = nn.Linear(d_model, d_model)
+        self.W_o = nn.Linear(d_model, d_model)
 
     def forward(
         self,
@@ -149,6 +160,27 @@ class CachedAttention(nn.Module):
         layer_idx: int = 0,
         start_pos: int = 0,
     ) -> torch.Tensor:
+        
+        batch_size, seq_len = x.size(0), x.size(1) # x is B,T,d_model
+        q, k, v = self.W_q(x), self.W_k(x), self.W_v(x) # (B,T,d_model) x (d_model, d_model) -> (B,T,d_model)
+        q = q.view(batch_size, -1, self.num_heads, self.d_k).transpose(1,2) # (B,T,d_model) -> B,T,num_heads,d_k -> B,num_heads,T,d_k
+        k = k.view(batch_size, -1, self.num_heads, self.d_k).transpose(1,2)
+        v = v.view(batch_size, -1, self.num_heads, self.d_k).transpose(1,2)
+
+        if cache:
+            k, v = cache.update(k, v, layer_idx, start_pos)
+        
+        scores = q @ k.transpose(-1,-2) / math.sqrt(self.d_k) # B,num_heads,T,d_k, B,num_heads,d_k,T -> :,:,T,T
+        if not cache and seq_len > 1:
+            mask = torch.triu(torch.ones(seq_len, seq_len, device=scores.device, dtype=torch.bool), diagonal=1)
+            scores = scores.masked_fill(mask, float('-inf'))
+        
+        weights = F.softmax(scores, dim=-1)
+        output = weights @ v # T,T, T, d_k -> B, num_heads, T, d_k
+        output = output.transpose(1,2).contiguous().view(batch_size, -1, self.d_model) 
+        output = self.W_o(output)
+        return output
+
         """Forward pass with optional KV caching.
 
         Steps:
@@ -183,7 +215,7 @@ class CachedAttention(nn.Module):
         Returns:
             Output tensor. Shape: (batch, seq_len, d_model)
         """
-        raise NotImplementedError()
+        #raise NotImplementedError()
 
 
 def generate_with_cache(
@@ -226,4 +258,17 @@ def generate_with_cache(
         Full sequence including prompt and generated tokens.
         Shape: (batch, prompt_len + max_new_tokens)
     """
-    raise NotImplementedError()
+    # prefill
+    logits = model_fn(input_ids, cache, start_pos=0) # B,T,vocab_size
+    next_token = logits[:,-1,:].argmax(dim=-1, keepdim=True)
+    generated_tokens = [input_ids, next_token]
+
+    current_pos = input_ids.shape[1]
+
+    for _ in range(max_new_tokens-1):
+        logits = model_fn(next_token, cache, current_pos)
+        next_token = logits[:,-1,:].argmax(dim=-1, keepdim=True)
+        generated_tokens.append(next_token)
+        current_pos += 1
+    
+    return torch.cat(generated_tokens, dim=1)

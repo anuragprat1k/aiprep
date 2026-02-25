@@ -65,7 +65,22 @@ def count_parameters(
             "output_head": int — LM head params (0 if tied)
             "total": int — grand total
     """
-    raise NotImplementedError()
+    emdedding_dim = vocab_size * d_model 
+    attention_per_layer = 4 * d_model * d_model + 4 * d_model
+    ffn_per_layer = 2 * d_model * d_ff + d_ff + d_model
+    layernorm_per_layer = 2 * 2 * d_model
+    final_layernorm = 2 * d_model
+    output_head = 0 if tie_embeddings else d_model * vocab_size
+    total = emdedding_dim + num_layers * (attention_per_layer + ffn_per_layer + layernorm_per_layer)  + final_layernorm + output_head
+    return {
+        "embedding": emdedding_dim,
+        "attention_per_layer": attention_per_layer,
+        "ffn_per_layer": ffn_per_layer,
+        "layernorm_per_layer": layernorm_per_layer,
+        "final_layernorm": final_layernorm,
+        "output_head": output_head,
+        "total": total,
+    }
 
 
 def estimate_training_memory_bytes(
@@ -102,7 +117,20 @@ def estimate_training_memory_bytes(
             "total_bytes": int
             "total_gb": float — total_bytes / (1024^3)
     """
-    raise NotImplementedError()
+    params_bytes = total_params * bytes_per_param
+    gradients_bytes = total_params * bytes_per_param
+    optimizer_bytes = 2 * total_params * 4 if optimizer == "adam" else 0
+    master_weights_bytes = 0 if not mixed_precision else total_params * 4
+    total_bytes = params_bytes + gradients_bytes + optimizer_bytes + master_weights_bytes
+    total_gb = total_bytes*1.0 / (1024 ** 3)
+    return {
+        "params_bytes": params_bytes,
+        "gradients_bytes": gradients_bytes,
+        "optimizer_bytes": optimizer_bytes,
+        "master_weights_bytes": master_weights_bytes, 
+        "total_bytes": total_bytes,
+        "total_gb": total_gb
+    }
 
 
 def estimate_activation_memory_bytes(
@@ -142,7 +170,20 @@ def estimate_activation_memory_bytes(
             "total_bytes": int — per_layer_bytes * num_layers
             "total_gb": float
     """
-    raise NotImplementedError()
+    attn_input = batch_size * seq_len * d_model
+    qkv_projections = 3 * batch_size * seq_len * d_model
+    attn_scores = batch_size * seq_len * seq_len
+    attn_output = batch_size * seq_len * d_model
+    ffn_1 = batch_size * seq_len * d_model
+    ffn_2 = batch_size * seq_len * d_ff
+    ffn_output = batch_size * seq_len * d_model
+    total_per_layer = attn_input + qkv_projections + attn_scores + attn_output + ffn_1 + ffn_2 + ffn_output
+    per_layer_bytes = total_per_layer * bytes_per_element
+    return {
+        "per_layer_bytes": per_layer_bytes,
+        "total_bytes": per_layer_bytes * num_layers,
+        "total_gb": per_layer_bytes * num_layers / 1024 ** 3,
+    }
 
 
 def will_it_fit(
@@ -182,4 +223,19 @@ def will_it_fit(
             "fits": bool — whether total_memory_gb <= gpu_memory_gb
             "utilization": float — total_memory_gb / gpu_memory_gb
     """
-    raise NotImplementedError()
+    bytes_per_element = 4 if not mixed_precision else 2
+    params = count_parameters(vocab_size, d_model, num_layers, d_ff, num_heads, tie_embeddings)
+    training_memory_gb = estimate_training_memory_bytes(total_params=params['total'], bytes_per_param=bytes_per_element, optimizer=optimizer, mixed_precision=mixed_precision)
+    activation_memory_gb = estimate_activation_memory_bytes(batch_size, seq_len, d_model, num_layers, d_ff, num_heads, bytes_per_element)
+    total_memory = activation_memory_gb['total_gb'] + training_memory_gb['total_gb']
+    fits = total_memory <= gpu_memory_gb
+    utilization = total_memory / gpu_memory_gb
+    return {
+        "total_params": params["total"],
+        "param_memory_gb": training_memory_gb["total_gb"],
+        "activation_memory_gb": activation_memory_gb["total_gb"],
+        "total_memory_gb": total_memory,
+        "gpu_memory_gb": gpu_memory_gb,
+        "fits": fits,
+        "utilization": utilization
+    }
