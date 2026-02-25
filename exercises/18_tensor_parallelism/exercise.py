@@ -44,7 +44,7 @@ def all_reduce_sum(shards: list[torch.Tensor]) -> list[torch.Tensor]:
     Returns:
         List of tensors, each containing the sum of all input shards.
     """
-    raise NotImplementedError()
+    return [sum(shards) for _ in range(len(shards))]
 
 
 def scatter(tensor: torch.Tensor, num_shards: int, dim: int = 0) -> list[torch.Tensor]:
@@ -58,7 +58,11 @@ def scatter(tensor: torch.Tensor, num_shards: int, dim: int = 0) -> list[torch.T
     Returns:
         List of tensor shards.
     """
-    raise NotImplementedError()
+    # scattered = []
+    # unit_sz = tensor.shape[dim] // num_shards
+    # for _ in range(num_shards):
+    #     scattered.appen(tensor[])
+    return torch.chunk(tensor, chunks=num_shards, dim=dim)
 
 
 def gather(shards: list[torch.Tensor], dim: int = 0) -> torch.Tensor:
@@ -71,7 +75,7 @@ def gather(shards: list[torch.Tensor], dim: int = 0) -> torch.Tensor:
     Returns:
         Concatenated tensor.
     """
-    raise NotImplementedError()
+    return torch.cat(shards, dim=dim)
 
 
 def column_parallel_linear(
@@ -100,7 +104,13 @@ def column_parallel_linear(
     Returns:
         List of output shards, each shape (..., out_features // N).
     """
-    raise NotImplementedError()
+    output_shards = []
+    for i, w in enumerate(weight_shards):
+        out = x @ w.T
+        if bias_shards is not None:
+            out += bias_shards[i]
+        output_shards.append(out)
+    return output_shards 
 
 
 def row_parallel_linear(
@@ -129,8 +139,14 @@ def row_parallel_linear(
         Output tensor, shape (..., out_features). This is the final result
         after all-reduce, same on all "GPUs".
     """
-    raise NotImplementedError()
-
+    output_shards = []
+    for i, w in enumerate(weight_shards):
+        out = x_shards[i] @ w.T
+        output_shards.append(out)
+    output_shards = all_reduce_sum(output_shards)
+    if bias is not None:
+        output_shards = [o+bias for o in output_shards]
+    return output_shards[0]
 
 def parallel_mlp(
     x: torch.Tensor,
@@ -162,4 +178,7 @@ def parallel_mlp(
     Returns:
         Output tensor, shape (..., d_model).
     """
-    raise NotImplementedError()
+    y_shards = column_parallel_linear(x=x, weight_shards=w1_shards, bias_shards=b1_shards)
+    y_shards = [torch.nn.functional.gelu(y) for y in y_shards]
+    output = row_parallel_linear(x_shards=y_shards, weight_shards=w2_shards, bias=b2)
+    return output
