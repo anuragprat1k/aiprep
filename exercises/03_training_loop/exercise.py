@@ -92,7 +92,11 @@ def compute_gradient_norm(model: nn.Module) -> float:
         Total L2 gradient norm as a Python float.
         Returns 0.0 if no parameter has a gradient.
     """
-    raise NotImplementedError()
+    grad_norm = 0
+    for p in model.parameters():
+        if p.grad is not None:
+            grad_norm += torch.linalg.norm(p.grad) ** 2
+    return math.sqrt(grad_norm)
 
 
 def clip_gradients(model: nn.Module, max_norm: float) -> float:
@@ -124,7 +128,14 @@ def clip_gradients(model: nn.Module, max_norm: float) -> float:
     Returns:
         The original (pre-clipping) total gradient norm as a Python float.
     """
-    raise NotImplementedError()
+    total_norm = compute_gradient_norm(model)
+    if total_norm > max_norm:
+        clip_coef = max_norm / total_norm
+        for p in model.parameters():
+            if p.grad is not None:
+                p.grad.data.mul_(clip_coef)
+    return total_norm
+
 
 
 def train_step(

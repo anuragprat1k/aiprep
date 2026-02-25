@@ -33,7 +33,7 @@ def softmax(x: torch.Tensor, dim: int = -1) -> torch.Tensor:
         Tensor of same shape as x with softmax applied along dim.
         Each slice along dim should sum to 1.0.
     """
-    x_max = x.max(dim=dim, keepdim=True).values  
+    x_max = x.max(dim=dim, keepdim=True).values   # max returns both values and indices tensors 
     # x is a, b, c, x_max is a, 1, c. When we do x-x_max, latter is broadcasted
     x_exp = torch.exp(x - x_max)
     return x_exp / torch.sum(x_exp, dim=dim, keepdim=True)

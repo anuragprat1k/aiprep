@@ -36,19 +36,6 @@ def scaled_dot_product_attention(
         3. Apply softmax to get attention weights
         4. Apply dropout to attention weights (if provided)
         5. Compute output: output = weights @ V
-    
-    d_k = query.shape[-1]
-    scores = query @ key.transpose() / torch.sqrt(d_k) # seq_len_q x seq_len_k
-    scores = torch.where(mask == 1, scores, 1e-9)
-    attn = torch.sofmax(scores)
-    if dropout:
-        attn = dropout(attn)
-    output = attn @ value
-    return output
-
-
-    seq_len_q x d_k -> d_k x d_v 
-
 
     Masking convention:
         - mask contains True/1 for positions to KEEP and False/0 for positions to MASK OUT
@@ -238,7 +225,19 @@ class GroupedQueryAttention(nn.Module):
         Raises:
             AssertionError: If d_model % num_heads != 0 or num_heads % num_kv_heads != 0.
         """
-        raise NotImplementedError("Implement GroupedQueryAttention.__init__")
+        super().__init__()
+        assert d_model % num_heads == 0, "d_model should be divisible by num_heads"
+        assert num_heads % num_kv_heads == 0, "num_heads should be divisible by num_kv_heads"
+
+        self.d_model = d_model
+        self.d_k = d_model // num_heads
+        self.num_heads = num_heads
+        self.num_kv_heads = num_kv_heads
+        self.W_q = nn.Linear(d_model, d_model)
+        self.W_k = nn.Linear(d_model, num_kv_heads * self.d_k)
+        self.W_v = nn.Linear(d_model, num_kv_heads * self.d_k)
+        self.W_o = nn.Linear(d_model, d_model)
+        self.dropout = nn.Dropout(dropout) if dropout > 0.0 else None
 
     def forward(
         self,
@@ -268,7 +267,24 @@ class GroupedQueryAttention(nn.Module):
         Returns:
             output: (batch, seq_len_q, d_model)
         """
-        raise NotImplementedError("Implement GroupedQueryAttention.forward")
+        q, k, v = self.W_q(query), self.W_k(key), self.W_v(value) #  B, T, d_model x d_model, d_model -> B, T, d_model
+        B = query.size(0)
+        # convert Q from (B,T,d_model) to (B,T,num_heads,d_k) to (B,num_heads,T,d_k)
+        q = q.view(B, -1, self.num_heads, self.d_k).transpose(1,2)
+        # Reshape K, V to (batch, num_kv_heads, seq_len, d_k)
+        k = k.view(B, -1, self.num_kv_heads, self.d_k).transpose(1,2)
+        v = v.view(B, -1, self.num_kv_heads, self.d_k).transpose(1,2)
+
+        num_rep = self.num_heads // self.num_kv_heads
+        k = k.repeat_interleave(num_rep, dim=1)
+        v = v.repeat_interleave(num_rep, dim=1)
+
+        output, _ = scaled_dot_product_attention(query=q, key=k, value=v, mask=mask, dropout=self.dropout)
+        # Reshape back to (batch, seq_len, d_model) and apply W_o
+        # output.transpose(1, 2).contiguous().view(batch_size, -1, self.d_model)
+        output = output.transpose(1,2).contiguous().view(B, -1, self.d_model)
+        return self.W_o(output)
+
 
 
 class MultiHeadLatentAttention(nn.Module):
@@ -320,7 +336,17 @@ class MultiHeadLatentAttention(nn.Module):
             d_compress: Latent dimension for KV compression. Should be < d_model.
             dropout: Dropout probability for attention weights.
         """
-        raise NotImplementedError("Implement MultiHeadLatentAttention.__init__")
+        super().__init__()
+        self.d_model = d_model
+        self.num_heads = num_heads
+        self.d_k = d_model // num_heads
+        self.d_compress = d_compress
+        self.W_q = nn.Linear(d_model, d_model)
+        self.W_down_kv = nn.Linear(d_model, d_compress)
+        self.W_up_k = nn.Linear(d_compress, d_model)
+        self.W_up_v = nn.Linear(d_compress, d_model)
+        self.W_o = nn.Linear(d_model, d_model)
+        self.dropout = nn.Dropout(dropout) if dropout > 0.0 else None
 
     def forward(
         self,
@@ -349,4 +375,17 @@ class MultiHeadLatentAttention(nn.Module):
         Returns:
             output: (batch, seq_len_q, d_model)
         """
-        raise NotImplementedError("Implement MultiHeadLatentAttention.forward")
+        batch_size = query.size(0)
+        q = self.W_q(query) # (d_model,d_model) x (B, T, d_model) -> B, T, d_model
+        c = self.W_down_kv(key) # (d_model, d_c) x (B, T, d_model) -> B, T, d_c
+        k, v = self.W_up_k(c), self.W_up_v(c) # d_c, d_model x B, T, d_c -> B, T, d_model
+        # Reshape Q, K, V to (batch, num_heads, seq_len, d_k)
+        q = q.view(batch_size, -1, self.num_heads, self.d_k).transpose(1,2)
+        k = k.view(batch_size, -1, self.num_heads, self.d_k).transpose(1,2)
+        v = v.view(batch_size, -1, self.num_heads, self.d_k).transpose(1,2)
+
+        output, _ = scaled_dot_product_attention(query=q, key=k, value=v, mask=mask, dropout=self.dropout)
+
+        # Reshape back to (batch, seq_len, d_model) and apply W_o
+        output = output.transpose(1,2).contiguous().view(batch_size, -1, self.d_model)
+        return self.W_o(output)
