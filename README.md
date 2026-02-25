@@ -32,6 +32,12 @@ Work through them without AI tools — that's the interview constraint.
 | 10 | Gradient Accumulation | Correct accumulation loop | 10 min |
 | 11 | RL for LLMs | GAE, PPO clip, reward model, DPO, GRPO | 15 min |
 | 12 | Sutton & Barto | Bandits, DP, MC, TD, SARSA, Q-learning, Dyna-Q | 20 min |
+| 13 | Memory Estimation | Calculate training memory from model config | 10 min |
+| 14 | Gradient Checkpointing | Activation recomputation (trade compute for memory) | 15 min |
+| 15 | Quantization | Absmax, zero-point, per-channel INT8 quantization | 15 min |
+| 16 | Sequence Packing | Pack sequences + block-diagonal attention masks | 15 min |
+| 17 | Fused Operations | Fused softmax+mask, bias+GELU, residual+LN, linear+CE | 10 min |
+| 18 | Tensor Parallelism | Column/row parallel linear, Megatron-LM MLP | 15 min |
 
 ### How to practice
 
