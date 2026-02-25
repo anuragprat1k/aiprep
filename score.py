@@ -49,6 +49,7 @@ EXERCISE_NAMES = {
     "16": "Sequence Packing",
     "17": "Fused Operations",
     "18": "Tensor Parallelism",
+    "19": "Mixture of Experts",
 }
 
 BAR_WIDTH = 18
