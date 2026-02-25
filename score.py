@@ -31,6 +31,12 @@ EXERCISE_NAMES = {
     "10": "Gradient Accumulation",
     "11": "RL for LLMs",
     "12": "Sutton & Barto",
+    "13": "Memory Estimation",
+    "14": "Gradient Checkpointing",
+    "15": "Quantization",
+    "16": "Sequence Packing",
+    "17": "Fused Operations",
+    "18": "Tensor Parallelism",
 }
 
 BAR_WIDTH = 18
