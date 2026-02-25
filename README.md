@@ -41,20 +41,69 @@ Work through them without AI tools — that's the interview constraint.
 
 ### How to practice
 
+#### Start a fresh practice session
+
+Each practice session runs on its own branch so you can repeat exercises with a clean slate.
+
+```bash
+# Create a new branch for this session
+git checkout -b practice/$(date +%Y-%m-%d) main
+
+# Or name it after what you're focusing on
+git checkout -b practice/efficiency-round main
+```
+
+#### Work through exercises
+
 1. Read the exercise file: `exercises/01_tensor_ops/exercise.py`
 2. Implement the functions (no peeking at solutions!)
 3. Run tests: `pytest tests/test_01_tensor_ops.py -v`
 4. Check solution only if stuck: `solutions/01_tensor_ops.py`
 
-**Simulate interview conditions:** Pick 3-4 exercises, set a 60-minute timer.
+#### Simulate interview conditions
 
-### Check your progress
+Pick a set of exercises, set a 60-minute timer, and work through them under pressure.
+
+**Suggested sets (60 min each):**
+
+| Set | Exercises | Focus |
+|-----|-----------|-------|
+| Fundamentals | 01, 02, 04, 08 | Core tensor ops, attention, sampling, losses |
+| Training | 03, 05, 10, 14 | Training loop, optimizer, grad accumulation, checkpointing |
+| Inference | 04, 09, 15, 17 | Sampling, KV cache, quantization, fused ops |
+| Systems | 13, 14, 16, 18 | Memory estimation, checkpointing, packing, tensor parallelism |
+| RL | 11, 12 | PPO/DPO/GRPO, bandits/TD/Q-learning |
+
+#### Check your progress
 
 ```bash
 python score.py
 ```
 
 This shows a scoreboard with problems solved per chapter. A problem counts as solved only when all its tests pass.
+
+#### Save or discard a session
+
+```bash
+# Happy with your work? Commit it on the practice branch.
+git add exercises/ && git commit -m "Practice session — fundamentals set"
+
+# Start fresh for the next round — switch back to main
+git checkout main
+
+# Or reset the current branch to retry the same set
+git checkout -- exercises/
+```
+
+#### Compare sessions
+
+```bash
+# See which exercises you solved in a past session
+git diff main..practice/2026-02-25 -- exercises/ | head -100
+
+# List all your practice branches
+git branch --list 'practice/*'
+```
 
 ### Theory Review
 
@@ -64,18 +113,3 @@ This shows a scoreboard with problems solved per chapter. A problem counts as so
 ### Presentation Prep
 
 - `presentation_prep/` — Outline templates for post-training topics
-
-## Flight Plan
-
-**Outbound flight (12h):**
-- Hours 1-2: Exercises 01-04 (timed, interview-style)
-- Hours 3-4: Exercises 05-08 (timed, interview-style)
-- Hours 5-6: Theory quiz self-test
-- Hours 7-8: System design practice
-- Hours 9-10: Exercises 09-11 + revisit weak areas
-- Hours 11-12: Presentation outline drafting
-
-**Return flight (12h):**
-- Full mock interviews (3x 60-min coding rounds with different exercise combos)
-- Theory deep-dive on weak areas
-- Presentation rehearsal and refinement
