@@ -90,11 +90,11 @@ DOMAIN_LABELS: list[tuple[float, str]] = [
 # table and as a swatch (■) beside each domain in the Prep Confidence section.
 DOMAIN_COLORS: dict[str, str] = {
     "Foundations":          "\033[36m",   # cyan
-    "Architecture":         "\033[35m",   # magenta
-    "Training Efficiency":  "\033[94m",   # bright blue
-    "Inference & Serving":  "\033[96m",   # bright cyan
-    "Post-Training / RL":   "\033[95m",   # bright magenta
-    "Distributed Training": "\033[93m",   # bright yellow
+    "Architecture":         "\033[34m",   # blue
+    "Training Efficiency":  "\033[35m",   # magenta
+    "Inference & Serving":  "\033[91m",   # bright red
+    "Post-Training / RL":   "\033[31m",   # red
+    "Distributed Training": "\033[94m",   # bright blue
 }
 
 # Reverse map: exercise num -> domain color
