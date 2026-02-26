@@ -50,7 +50,42 @@ EXERCISE_NAMES = {
     "17": "Fused Operations",
     "18": "Tensor Parallelism",
     "19": "Mixture of Experts",
+    "20": "Data Parallelism (DDP)",
+    "21": "FSDP / ZeRO",
+    "22": "Pipeline Parallelism",
 }
+
+# Thematic groupings for the domain readiness breakdown.
+DOMAINS: dict[str, list[str]] = {
+    "Foundations":          ["01", "02", "03", "04", "05", "06", "08"],
+    "Architecture":         ["07", "19"],
+    "Training Efficiency":  ["10", "13", "14", "16"],
+    "Inference & Serving":  ["09", "15", "17"],
+    "Post-Training / RL":   ["11", "12"],
+    "Distributed Training": ["18", "20", "21", "22"],
+}
+
+# Overall confidence levels keyed by (min_pct_inclusive, max_pct_inclusive).
+# Name mirrors stages of the LLM training pipeline.
+CONFIDENCE_LEVELS: list[tuple[int, int, str, str]] = [
+    (0,   0,   "Untrained",         "Haven't started yet — run some exercises first."),
+    (1,   20,  "Pre-training",      "Learning the fundamental building blocks."),
+    (21,  40,  "SFT",               "Core competencies taking shape."),
+    (41,  60,  "RLHF",              "Getting consistent feedback and improving."),
+    (61,  80,  "DPO",               "Directly optimizing for interview performance."),
+    (81,  95,  "Instruction-Tuned", "Well-aligned — ready for most interviews."),
+    (96,  99,  "Production-Ready",  "Near-complete mastery."),
+    (100, 100, "State of the Art",  "Full mastery across all topics."),
+]
+
+# Per-domain proficiency labels based on fraction of problems solved.
+DOMAIN_LABELS: list[tuple[float, str]] = [
+    (0.0,  "Not Started"),
+    (0.01, "Developing"),
+    (0.5,  "Proficient"),
+    (0.8,  "Strong"),
+    (1.0,  "Mastered"),
+]
 
 BAR_WIDTH = 18
 
@@ -107,6 +142,26 @@ def _run_tests_for_file(filepath: str) -> _ProblemCollector:
         sys.stdout, sys.stderr = old_stdout, old_stderr
         devnull.close()
     return collector
+
+
+def _confidence_level(pct: int) -> tuple[str, str]:
+    """Return (level_name, description) for the given solved percentage."""
+    for lo, hi, name, desc in reversed(CONFIDENCE_LEVELS):
+        if pct >= lo:
+            return name, desc
+    return CONFIDENCE_LEVELS[0][2], CONFIDENCE_LEVELS[0][3]
+
+
+def _domain_label(solved: int, total: int) -> str:
+    """Return a proficiency label for a single domain."""
+    if total == 0:
+        return "N/A"
+    frac = solved / total
+    label = DOMAIN_LABELS[0][1]
+    for threshold, name in DOMAIN_LABELS:
+        if frac >= threshold:
+            label = name
+    return label
 
 
 def _bar(passed: int, total: int) -> str:
@@ -221,6 +276,80 @@ def main():
         f"| "
     )
     print(_colorize(total_text, BOLD) + bar)
+    print()
+
+    # ------------------------------------------------------------------
+    # Confidence Report
+    # ------------------------------------------------------------------
+    overall_pct = round(100 * total_prob_solved / total_prob) if total_prob else 0
+    level_name, level_desc = _confidence_level(overall_pct)
+
+    print(_colorize("Prep Confidence", BOLD))
+    print(_colorize("===============", BOLD))
+    print()
+
+    level_label = f"  Level : {level_name}  ({overall_pct}%)"
+    print(_colorize(level_label, BOLD if use_color else ""))
+    print(f"  {level_desc}")
+    print()
+
+    # Domain breakdown
+    DOMAIN_COL = 22
+    LABEL_COL  = 13
+    MINI_BAR   = 10
+
+    print(f"  {'Domain':<{DOMAIN_COL}} {'Progress':<{MINI_BAR + 7}} {'Status':<{LABEL_COL}}")
+    print("  " + "-" * (DOMAIN_COL + MINI_BAR + LABEL_COL + 9))
+
+    weak_domains: list[str] = []
+
+    for domain, nums in DOMAINS.items():
+        d_solved = sum(results[n].problems_solved() for n in nums if n in results)
+        d_total  = sum(results[n].problems_total()  for n in nums if n in results)
+        frac     = d_solved / d_total if d_total else 0
+        label    = _domain_label(d_solved, d_total)
+
+        # Mini bar (10 chars)
+        filled_mini = round(MINI_BAR * frac)
+        empty_mini  = MINI_BAR - filled_mini
+        if use_color:
+            if filled_mini == MINI_BAR:
+                mini = GREEN + "#" * filled_mini + RESET
+            elif filled_mini > 0:
+                mini = GREEN + "#" * filled_mini + RESET + DIM + "." * empty_mini + RESET
+            else:
+                mini = DIM + "." * empty_mini + RESET
+        else:
+            mini = "#" * filled_mini + "." * empty_mini
+
+        frac_str = f"{d_solved}/{d_total}"
+
+        if use_color:
+            if label == "Mastered":
+                label_colored = GREEN + label + RESET
+            elif label in ("Proficient", "Strong"):
+                label_colored = YELLOW + label + RESET
+            else:
+                label_colored = DIM + label + RESET
+        else:
+            label_colored = label
+
+        print(f"  {domain:<{DOMAIN_COL}} {mini} {frac_str:<6} {label_colored}")
+
+        if frac < 0.5 and d_total > 0:
+            weak_domains.append(domain)
+
+    print()
+
+    # Focus recommendation
+    if overall_pct == 100:
+        focus_line = "All domains mastered. You are interview-ready."
+    elif weak_domains:
+        focus_line = "Focus next on: " + ", ".join(weak_domains)
+    else:
+        focus_line = "All domains at least 50% — keep pushing to master each one."
+
+    print(f"  {focus_line}")
     print()
 
 
