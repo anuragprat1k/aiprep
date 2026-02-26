@@ -66,16 +66,15 @@ DOMAINS: dict[str, list[str]] = {
 }
 
 # Overall confidence levels keyed by (min_pct_inclusive, max_pct_inclusive).
-# Name mirrors stages of the LLM training pipeline.
 CONFIDENCE_LEVELS: list[tuple[int, int, str, str]] = [
-    (0,   0,   "Untrained",         "Haven't started yet — run some exercises first."),
-    (1,   20,  "Pre-training",      "Learning the fundamental building blocks."),
-    (21,  40,  "SFT",               "Core competencies taking shape."),
-    (41,  60,  "RLHF",              "Getting consistent feedback and improving."),
-    (61,  80,  "DPO",               "Directly optimizing for interview performance."),
-    (81,  95,  "Instruction-Tuned", "Well-aligned — ready for most interviews."),
-    (96,  99,  "Production-Ready",  "Near-complete mastery."),
-    (100, 100, "State of the Art",  "Full mastery across all topics."),
+    (0,   0,   "Not Started",     "Haven't solved anything yet — pick an exercise and begin."),
+    (1,   20,  "Just Warming Up", "First reps done; most ground still to cover."),
+    (21,  40,  "Building Basics", "Core gaps remain — keep working through the fundamentals."),
+    (41,  60,  "Halfway There",   "Solid base — push through the second half."),
+    (61,  80,  "Mostly Ready",    "Covering the bulk of it; a few areas still to shore up."),
+    (81,  95,  "Well Prepared",   "Strong across the board — ready for most interviews."),
+    (96,  99,  "Nearly Complete", "Almost full coverage — close out the remaining exercises."),
+    (100, 100, "Fully Prepared",  "Complete coverage across all topics."),
 ]
 
 # Per-domain proficiency labels based on fraction of problems solved.
@@ -86,6 +85,24 @@ DOMAIN_LABELS: list[tuple[float, str]] = [
     (0.8,  "Strong"),
     (1.0,  "Mastered"),
 ]
+
+# One distinct color per domain — used to tint exercise numbers in the main
+# table and as a swatch (■) beside each domain in the Prep Confidence section.
+DOMAIN_COLORS: dict[str, str] = {
+    "Foundations":          "\033[36m",   # cyan
+    "Architecture":         "\033[35m",   # magenta
+    "Training Efficiency":  "\033[94m",   # bright blue
+    "Inference & Serving":  "\033[96m",   # bright cyan
+    "Post-Training / RL":   "\033[95m",   # bright magenta
+    "Distributed Training": "\033[93m",   # bright yellow
+}
+
+# Reverse map: exercise num -> domain color
+_EXERCISE_COLOR: dict[str, str] = {
+    n: DOMAIN_COLORS[domain]
+    for domain, nums in DOMAINS.items()
+    for n in nums
+}
 
 BAR_WIDTH = 18
 
@@ -255,14 +272,19 @@ def main():
         else:
             row_color = ""
 
-        row_text = (
-            f" {num} "
+        if use_color:
+            d_color = _EXERCISE_COLOR.get(num, "")
+            num_cell = d_color + f" {num} " + RESET
+        else:
+            num_cell = f" {num} "
+
+        rest_text = (
             f"| {name:<{col_name - 2}}"
             f"| {prob_str:>{col_prob - 2}} "
             f"| {test_str:>{col_tests - 2}} "
             f"| "
         )
-        print(_colorize(row_text, row_color) + bar)
+        print(num_cell + _colorize(rest_text, row_color) + bar)
 
     print(sep)
     prob_str = f"{total_prob_solved}/{total_prob}"
@@ -331,10 +353,13 @@ def main():
                 label_colored = YELLOW + label + RESET
             else:
                 label_colored = DIM + label + RESET
+            d_color = DOMAIN_COLORS.get(domain, "")
+            swatch = d_color + "■" + RESET + " "
         else:
             label_colored = label
+            swatch = ""
 
-        print(f"  {domain:<{DOMAIN_COL}} {mini} {frac_str:<6} {label_colored}")
+        print(f"  {swatch}{domain:<{DOMAIN_COL}} {mini} {frac_str:<6} {label_colored}")
 
         if frac < 0.5 and d_total > 0:
             weak_domains.append(domain)
