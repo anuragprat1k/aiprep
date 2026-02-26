@@ -57,8 +57,7 @@ EXERCISE_NAMES = {
 
 # Thematic groupings for the domain readiness breakdown.
 DOMAINS: dict[str, list[str]] = {
-    "Foundations":          ["01", "02", "03", "04", "05", "06", "08"],
-    "Architecture":         ["07", "19"],
+    "Core ML":              ["01", "02", "03", "04", "05", "06", "07", "08", "19"],
     "Training Efficiency":  ["10", "13", "14", "16"],
     "Inference & Serving":  ["09", "15", "17"],
     "Post-Training / RL":   ["11", "12"],
@@ -89,8 +88,7 @@ DOMAIN_LABELS: list[tuple[float, str]] = [
 # One distinct color per domain — used to tint exercise numbers in the main
 # table and as a swatch (■) beside each domain in the Prep Confidence section.
 DOMAIN_COLORS: dict[str, str] = {
-    "Foundations":          "\033[96m",   # bright cyan
-    "Architecture":         "\033[95m",   # bright magenta
+    "Core ML":              "\033[96m",   # bright cyan
     "Training Efficiency":  "\033[94m",   # bright blue
     "Inference & Serving":  "\033[91m",   # bright red
     "Post-Training / RL":   "\033[93m",   # bright yellow
