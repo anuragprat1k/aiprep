@@ -103,7 +103,23 @@ def train_step_with_accumulation(
             'loss': float — average loss across micro-batches (NOT divided by accum steps)
             'grad_norm': float — L2 gradient norm after accumulation
     """
-    raise NotImplementedError()
+    model.train()
+    loss = 0
+    optimizer.zero_grad()
+    for idx in range(accumulation_steps):
+        batch = batches[idx]
+        input_ids, labels = batch['input_ids'].to(device), batch['labels'].to(device)
+        logits = model(input_ids) # B,T,V
+        B,T,V = logits.shape
+        _loss = F.cross_entropy(logits.view(B*T,-1), labels.view(B*T))
+        loss += _loss.item()
+        dloss = _loss / accumulation_steps
+        dloss.backward()
+
+    grad_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
+    optimizer.step()
+
+    return {'loss': loss / accumulation_steps, 'grad_norm': grad_norm.item()}
 
 
 def effective_batch_size(
@@ -131,7 +147,7 @@ def effective_batch_size(
     Returns:
         Effective batch size as an integer.
     """
-    raise NotImplementedError()
+    return micro_batch_size * accumulation_steps * num_gpus
 
 
 def train_epoch_with_accumulation(
@@ -180,4 +196,34 @@ def train_epoch_with_accumulation(
             'loss': float — average loss for the accumulated micro-batches
             'grad_norm': float — gradient norm (pre-clipping)
     """
-    raise NotImplementedError()
+    model.train()
+    optimizer.zero_grad()
+    mb_step = 0
+    step_metrics = []
+
+    for batch in dataloader:
+        total_loss = 0
+        mb_step += 1
+        input_ids, labels = batch['input_ids'].to(device), batch['labels'].to(device)
+        logits = model(input_ids)
+        B,T,V = logits.shape
+        loss = F.cross_entropy(logits.view(B*T,-1), labels.view(B*T))
+        total_loss += loss.item()
+        scaled_loss = loss/accumulation_steps
+        scaled_loss.backward()
+
+        if mb_step == accumulation_steps:
+            grad_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
+            optimizer.step()
+            optimizer.zero_grad()
+            step_metrics.append({'loss': total_loss/accumulation_steps, 'grad_norm': grad_norm.item()})
+            mb_step = 0
+    
+    if mb_step > 0 and mb_step < accumulation_steps:
+        grad_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
+        optimizer.step()
+        optimizer.zero_grad()
+        step_metrics.append({'loss': total_loss/mb_step, 'grad_norm': grad_norm.item()})
+        mb_step = 0
+
+    return step_metrics
