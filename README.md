@@ -38,6 +38,10 @@ Work through them without AI tools — that's the interview constraint.
 | 16 | Sequence Packing | Pack sequences + block-diagonal attention masks | 15 min |
 | 17 | Fused Operations | Fused softmax+mask, bias+GELU, residual+LN, linear+CE | 10 min |
 | 18 | Tensor Parallelism | Column/row parallel linear, Megatron-LM MLP | 15 min |
+| 19 | Mixture of Experts | Top-K gating, load-balancing loss, MoE layer | 20 min |
+| 20 | Data Parallelism (DDP) | AllReduce, gradient sync, DDP memory model | 15 min |
+| 21 | FSDP / ZeRO | ReduceScatter, AllGather, ZeRO-1/2/3 memory, FSDP forward/backward | 20 min |
+| 22 | Pipeline Parallelism | Layer assignment, GPipe schedule, bubble fraction | 15 min |
 
 ### How to practice
 
@@ -73,6 +77,7 @@ Pick a set of exercises, set a 60-minute timer, and work through them under pres
 | Inference | 04, 09, 15, 17 | Sampling, KV cache, quantization, fused ops |
 | Systems | 13, 14, 16, 18 | Memory estimation, checkpointing, packing, tensor parallelism |
 | RL | 11, 12 | PPO/DPO/GRPO, bandits/TD/Q-learning |
+| Distributed | 18, 20, 21, 22 | Tensor parallelism, DDP, FSDP/ZeRO, pipeline parallelism |
 
 #### Check your progress
 
