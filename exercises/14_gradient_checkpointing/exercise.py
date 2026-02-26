@@ -54,7 +54,11 @@ class CheckpointFunction(torch.autograd.Function):
         Returns:
             Output of fn(*args).
         """
-        raise NotImplementedError()
+        ctx.fn = fn
+        ctx.save_for_backward(*args)
+        with torch.no_grad():
+            output = fn(*args)
+        return output
 
     @staticmethod
     def backward(ctx, grad_output: torch.Tensor):
@@ -75,8 +79,14 @@ class CheckpointFunction(torch.autograd.Function):
             Tuple of (None, grad_input_1, grad_input_2, ...).
             First element is None because fn is not a tensor.
         """
-        raise NotImplementedError()
-
+        fn = ctx.fn
+        inputs = ctx.saved_tensors
+        inputs = tuple(x.detach().requires_grad_(x.requires_grad) for x in inputs)
+        with torch.enable_grad():
+            output = fn(*inputs)
+        torch.autograd.backward(output, grad_output)
+        input_grads = tuple(x.grad if x.requires_grad else None for x in inputs)
+        return (None,) + input_grads
 
 def checkpoint(fn: Callable, *args: torch.Tensor) -> torch.Tensor:
     """Convenience wrapper for CheckpointFunction.
@@ -92,7 +102,7 @@ def checkpoint(fn: Callable, *args: torch.Tensor) -> torch.Tensor:
     Returns:
         Output of fn(*args), with checkpointed backward pass.
     """
-    raise NotImplementedError()
+    return CheckpointFunction.apply(fn, *args)
 
 
 def checkpointed_sequential(
