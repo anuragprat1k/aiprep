@@ -88,8 +88,8 @@ DOMAIN_LABELS: list[tuple[float, str]] = [
 # One distinct color per domain — used to tint exercise numbers in the main
 # table and as a swatch (■) beside each domain in the Prep Confidence section.
 DOMAIN_COLORS: dict[str, str] = {
-    "Foundations":          "\033[95m",   # bright magenta (pink)
-    "Training Efficiency":  "\033[94m",   # bright blue
+    "Foundations":          "\033[94m",   # bright blue
+    "Training Efficiency":  "\033[95m",   # bright magenta (pink)
     "Inference & Serving":  "\033[91m",   # bright red
     "Post-Training / RL":   "\033[93m",   # bright yellow
     "Distributed Training": "\033[92m",   # bright green
