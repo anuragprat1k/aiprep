@@ -24,6 +24,32 @@ def cross_entropy_loss(
     targets: torch.Tensor,
     ignore_index: int = -100,
 ) -> torch.Tensor:
+    B, S, _ = logits.shape # B, T, vocab
+    logits = logits.view(B*S, -1)
+    targets = targets.view(B*S)
+
+    # logsumexp trick
+    max_logit = logits.max(dim=-1, keepdim=True).values
+    shifted = logits - max_logit
+    log_sum_exp = shifted.exp().sum(dim=-1, keepdim=True).log()
+    log_softmax = shifted - log_sum_exp 
+
+    # gather log prob of target class
+
+    safe_targets = targets.clamp(min=0) 
+    logps = log_softmax.gather(dim=-1, index=safe_targets.unsqueeze(-1)).squeeze(-1)
+
+    # create a mask for non-ignored positions
+    mask = targets != ignore_index
+
+    if mask.sum() == 0:
+        return torch.tensor(0.0, device=logits.device)
+
+    # compute loss
+    loss = -logps[mask].mean()
+    return loss
+
+
     """Compute cross-entropy loss manually with numerical stability.
 
     Cross-entropy for classification: L = -log(p_target)
@@ -52,7 +78,7 @@ def cross_entropy_loss(
     Returns:
         Scalar tensor: mean cross-entropy loss over non-ignored positions.
     """
-    raise NotImplementedError()
+    # raise NotImplementedError()
 
 
 def cross_entropy_with_label_smoothing(
@@ -93,7 +119,34 @@ def cross_entropy_with_label_smoothing(
     Returns:
         Scalar tensor: mean smoothed cross-entropy loss.
     """
-    raise NotImplementedError()
+    """
+    loss is  L = -(1 - smoothing) * log_softmax[target] - smoothing * mean(log_softmax)
+    in vanilla CE, loss is -log_softmax(target)
+    """
+    # reshape logits
+    B, T, V = logits.shape
+    logits, targets = logits.view(B*T, -1), targets.view(B*T)
+    # compute log softmax - softmax is typically logits.exp() / logits.exp().sum(dim=-1, keepdim=True) but this can overflow so we subtract max to prevent it
+    # s = e^x / sum e^x
+    # log s = x - log sum e^x, log s = x - log sum (e^x x e^c/e^c) = x - log sum e^(x-c) - log e^c = x-c - log sum e^(x-c) 
+    # s = e^(x-xmax) / sum e^(x-xmax)
+    # log s = x-xmax - logsum^(x-xmax)
+    logits_max = logits.max(dim=-1, keepdim=True).values
+    shifted = logits - logits_max
+    logsoftmax = shifted - shifted.exp().sum(dim=-1, keepdim=True).log()
+
+    # compute the hard and soft parts 
+    mask = targets != ignore_index
+    targets = targets.clamp(min=0)
+
+    target_log_probs = logsoftmax.gather(-1, targets.unsqueeze(-1)).squeeze(-1)
+    hard = -(1-smoothing)*target_log_probs
+    soft = -smoothing*logsoftmax.mean(dim=-1)
+    loss = hard + soft
+    if mask.sum() == 0:
+        return torch.tensor(0.0, device=logits.device)
+    return loss[mask].mean()
+
 
 
 def kl_divergence(
@@ -124,7 +177,18 @@ def kl_divergence(
     Returns:
         Scalar tensor: mean KL divergence.
     """
-    raise NotImplementedError()
+    # P_x = torch.nn.functional.softmax(p_logits, dim=-1)
+    # Q_x = torch.nn.functional.softmax(q_logits, dim=-1)
+    # logP_x = torch.logsumexp(p_logits)
+    # logQ_x = torch.logsumexp(q_logits)
+    # kl = P_x * (logP_x - logQ_x)
+    # kl = kl.sum(dim=-1, keepdim=True)
+
+    log_p = F.log_softmax(p_logits, dim=-1)
+    log_q = F.log_softmax(q_logits, dim=-1)
+    p = F.softmax(p_logits, dim=-1)
+    kl = (p * (log_p - log_q)).sum(dim=-1)
+    return kl.mean()
 
 
 def focal_loss(
@@ -163,4 +227,18 @@ def focal_loss(
     Returns:
         Scalar tensor: mean focal loss.
     """
-    raise NotImplementedError()
+    B,T,V = logits.shape
+    logits = logits.view(B*T, -1) # N, V
+    targets = targets.view(B*T)
+    logsoftmax = torch.log_softmax(logits, dim=-1) # log (e^x / sum e^x) # N, V
+    mask = targets != ignore_index
+    targets = targets.clamp(min=0)
+
+    target_logps = logsoftmax.gather(dim=-1, index=targets.unsqueeze(-1)).squeeze(-1) # N
+    pt = target_logps.exp() # N
+    focal_weight = (1-pt)**gamma
+    
+    if mask.sum() == 0:
+        mask = torch.tensor(0, device=logits.device)
+    loss = -focal_weight *  target_logps
+    return loss[mask].mean()
