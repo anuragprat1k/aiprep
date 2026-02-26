@@ -49,6 +49,8 @@ References:
 Dependencies: torch
 """
 
+from typing import Optional
+
 import torch
 
 
@@ -160,7 +162,7 @@ def zero_memory_per_gpu(
 def fsdp_forward(
     x: torch.Tensor,
     weight_shards: list[torch.Tensor],
-    bias: torch.Tensor | None = None,
+    bias: Optional[torch.Tensor] = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Simulate an FSDP linear forward pass.
 
