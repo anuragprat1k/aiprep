@@ -55,7 +55,20 @@ def fused_masked_softmax(
     Returns:
         Attention weights after fused scale+mask+softmax.
     """
-    raise NotImplementedError()
+    if scale is not None:
+        scores = scores * scale
+    if mask is not None:
+        scores = scores.masked_fill(mask == 0, float('-inf'))
+    # return F.softmax(scores, dim=-1)
+    # return scores.exp() / scores.exp().sum(dim=-1, keepdim=True) # this will overflow
+    """
+    softmax = e^x / sum e^x 
+    = e^x * e^c / e^c * sum e^x
+    = e^ x-c / sum e^(x-c)
+    """
+    scores_max = scores.max(dim=-1, keepdim=True).values
+    shifted = scores - scores_max
+    return shifted.exp() / shifted.exp().sum(dim=-1, keepdim=True)
 
 
 def fused_bias_gelu(x: torch.Tensor, bias: torch.Tensor) -> torch.Tensor:
@@ -80,7 +93,8 @@ def fused_bias_gelu(x: torch.Tensor, bias: torch.Tensor) -> torch.Tensor:
     Returns:
         Output after bias + GELU, same shape as x.
     """
-    raise NotImplementedError()
+    ba = x + bias
+    return torch.nn.functional.gelu(ba)
 
 
 def fused_residual_layernorm(

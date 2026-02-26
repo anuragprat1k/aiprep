@@ -50,7 +50,11 @@ def absmax_quantize(x: torch.Tensor, bits: int = 8) -> tuple[torch.Tensor, torch
             - x_quant: Quantized tensor (torch.int8)
             - scale: Scale factor (scalar tensor)
     """
-    raise NotImplementedError()
+    absmax = x.abs().amax()
+    lim = 2**(bits-1)-1
+    scale = absmax / lim
+    x_quant = torch.round(x / scale).clamp(min=-lim, max=lim).to(torch.int8)
+    return x_quant, scale
 
 
 def absmax_dequantize(x_quant: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
@@ -65,7 +69,7 @@ def absmax_dequantize(x_quant: torch.Tensor, scale: torch.Tensor) -> torch.Tenso
     Returns:
         Dequantized float tensor.
     """
-    raise NotImplementedError()
+    return x_quant.float() * scale
 
 
 def zeropoint_quantize(x: torch.Tensor, bits: int = 8) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -90,7 +94,12 @@ def zeropoint_quantize(x: torch.Tensor, bits: int = 8) -> tuple[torch.Tensor, to
             - scale: Scale factor (scalar tensor)
             - zero_point: Zero point (scalar tensor)
     """
-    raise NotImplementedError()
+    x_min, x_max = x.amin(), x.amax()
+    qmax = 2 ** bits - 1
+    scale = (x_max-x_min) / qmax
+    zp = torch.round(-x_min/scale)
+    x_quant = torch.round(x/scale + zp).clamp(min=0, max=qmax).to(torch.uint8)
+    return x_quant, scale, zp
 
 
 def zeropoint_dequantize(
@@ -110,7 +119,7 @@ def zeropoint_dequantize(
     Returns:
         Dequantized float tensor.
     """
-    raise NotImplementedError()
+    return (x_quant.float() - zero_point) * scale
 
 
 def per_channel_absmax_quantize(
