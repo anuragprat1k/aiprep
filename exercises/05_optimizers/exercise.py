@@ -53,7 +53,10 @@ class SGDWithMomentum:
             lr: Learning rate.
             momentum: Momentum coefficient.
         """
-        raise NotImplementedError()
+        self.params = list(params)
+        self.lr = lr
+        self.momentum = momentum
+        self.velocity = [torch.zeros_like(p) for p in self.params]
 
     def step(self):
         """Perform a single optimization step.
@@ -66,7 +69,12 @@ class SGDWithMomentum:
         Use torch.no_grad() to prevent tracking these operations.
         Modify parameters in-place using .data or within no_grad context.
         """
-        raise NotImplementedError()
+        with torch.no_grad():
+            for i, p in enumerate(self.params):
+                if p.grad is not None:
+                    self.velocity[i] = self.momentum * self.velocity[i] + p.grad
+                    p.data -= self.lr * self.velocity[i]
+        
 
     def zero_grad(self):
         """Zero out gradients for all parameters.
@@ -74,7 +82,8 @@ class SGDWithMomentum:
         Set p.grad to None for each parameter (preferred over .zero_()
         for memory efficiency, but either approach is acceptable).
         """
-        raise NotImplementedError()
+        for p in self.params:
+            p.grad = None
 
 
 class AdamW:
@@ -120,7 +129,14 @@ class AdamW:
             eps: Small constant for numerical stability in denominator.
             weight_decay: Decoupled weight decay coefficient.
         """
-        raise NotImplementedError()
+        self.params = list(params)
+        self.lr = lr
+        self.b1, self.b2 = betas
+        self.eps = eps
+        self.weight_decay = weight_decay
+        self.mt = [torch.zeros_like(p) for p in self.params]
+        self.vt = [torch.zeros_like(p) for p in self.params]
+        self.step_count = 0
 
     def step(self):
         """Perform a single optimization step.
@@ -139,12 +155,30 @@ class AdamW:
         The weight decay update should be:
             param = param - lr * weight_decay * param
         This is applied IN ADDITION to the Adam update, not instead of it.
+
+        Update rule (at step t):
+        m_t = beta1 * m_{t-1} + (1 - beta1) * grad          # first moment
+        v_t = beta2 * v_{t-1} + (1 - beta2) * grad^2        # second moment
+        m_hat = m_t / (1 - beta1^t)                          # bias correction
+        v_hat = v_t / (1 - beta2^t)                          # bias correction
+        param = param - lr * (m_hat / (sqrt(v_hat) + eps) + weight_decay * param)
         """
-        raise NotImplementedError()
+        self.step_count += 1
+        with torch.no_grad():
+            for i, p in enumerate(self.params):
+                if p.grad is not None:
+                    self.mt[i] = self.b1 * self.mt[i] + (1-self.b1) * p.grad
+                    self.vt[i] = self.b2 * self.vt[i] + (1-self.b2) * p.grad ** 2
+                    mh = self.mt[i] / (1 - self.b1 ** self.step_count)
+                    vh = self.vt[i] / (1 - self.b2 ** self.step_count)
+                    p.data -= self.lr * (mh / (torch.sqrt(vh) + self.eps) + self.weight_decay * p.data)
+
 
     def zero_grad(self):
         """Zero out gradients for all parameters."""
-        raise NotImplementedError()
+        for p in self.params:
+            p.grad = None
+
 
 
 def cosine_lr_schedule(
@@ -176,4 +210,7 @@ def cosine_lr_schedule(
     Returns:
         Learning rate for the given step as a Python float.
     """
-    raise NotImplementedError()
+    if step < warmup_steps:
+        return max_lr * (step / warmup_steps)
+    progress = (step - warmup_steps) / (total_steps - warmup_steps)
+    return min_lr + 0.5 * (max_lr - min_lr) * (1 + math.cos(math.pi * progress))

@@ -134,7 +134,9 @@ def ddp_sync_gradients(
         >>> avg[1]
         tensor([4.])
     """
-    raise NotImplementedError()
+    world_size = len(per_worker_grads)
+    synced_grads = [sum(grads)/world_size for grads in zip(*per_worker_grads)]
+    return synced_grads
 
 
 def ddp_memory_per_gpu(
@@ -179,4 +181,15 @@ def ddp_memory_per_gpu(
         >>> mem['optimizer']
         12000000
     """
-    raise NotImplementedError()
+    if mixed_precision:
+        paramsc, gradsc, optc = 2, 2, 12
+    else:
+        paramsc, gradsc, optc = 4, 4, 12
+    
+    return {
+        'parameters': paramsc * num_params,
+        'gradients': gradsc * num_params,
+        'optimizer': optc * num_params,
+        'total': num_params * (paramsc + gradsc + optc)
+    }
+    
