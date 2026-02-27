@@ -72,7 +72,8 @@ def all_reduce(shards: list[torch.Tensor]) -> list[torch.Tensor]:
         >>> torch.equal(result[0], result[1])
         True
     """
-    raise NotImplementedError()
+    reduced = sum(shards)
+    return [reduced.clone() for _ in range(len(shards))]
 
 
 def broadcast(tensor: torch.Tensor, num_workers: int) -> list[torch.Tensor]:
@@ -97,7 +98,7 @@ def broadcast(tensor: torch.Tensor, num_workers: int) -> list[torch.Tensor]:
         >>> all(torch.equal(c, t) for c in copies)
         True
     """
-    raise NotImplementedError()
+    return [tensor.clone() for _ in range(num_workers)]
 
 
 def ddp_sync_gradients(
