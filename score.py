@@ -7,9 +7,26 @@ not by individual test case. A problem counts as solved only when ALL
 its test cases pass.
 
 Usage:
-    python score.py
+    python score.py                          # run all exercises
+    python score.py --disable 11 12          # skip specific exercises this run
+    python score.py --disable 18 20 21 22    # skip distributed training exercises
+
+Persistent disable:
+    Create a file named 'disabled_exercises.txt' in the project root with one
+    exercise number per line. Lines starting with '#' are treated as comments.
+    CLI --disable flags are merged with the file at runtime.
+
+    Example disabled_exercises.txt:
+        # Skip RL and distributed chapters for now
+        11
+        12
+        18
+        20
+        21
+        22
 """
 
+import argparse
 import glob
 import os
 import re
@@ -104,6 +121,9 @@ _EXERCISE_COLOR: dict[str, str] = {
 
 BAR_WIDTH = 18
 
+# Config file name for persistent disabled exercises.
+DISABLED_EXERCISES_FILE = "disabled_exercises.txt"
+
 
 class _ProblemCollector:
     """A pytest plugin that tracks pass/fail per test class (= problem)."""
@@ -159,6 +179,20 @@ def _run_tests_for_file(filepath: str) -> _ProblemCollector:
     return collector
 
 
+def _load_disabled_from_file(project_root: str) -> set[str]:
+    """Load disabled exercise numbers from the config file, if it exists."""
+    filepath = os.path.join(project_root, DISABLED_EXERCISES_FILE)
+    if not os.path.exists(filepath):
+        return set()
+    disabled: set[str] = set()
+    with open(filepath) as f:
+        for line in f:
+            line = line.strip()
+            if line and not line.startswith("#"):
+                disabled.add(line.zfill(2))
+    return disabled
+
+
 def _confidence_level(pct: int) -> tuple[str, str]:
     """Return (level_name, description) for the given solved percentage."""
     for lo, hi, name, desc in reversed(CONFIDENCE_LEVELS):
@@ -198,6 +232,27 @@ def _bar(passed: int, total: int) -> str:
 
 
 def main():
+    parser = argparse.ArgumentParser(
+        description="Run exercise tests and display a progress scoreboard.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Persistent disable: create 'disabled_exercises.txt' in the project\n"
+            "root with one exercise number per line (# lines are comments)."
+        ),
+    )
+    parser.add_argument(
+        "--disable",
+        metavar="NUM",
+        nargs="+",
+        default=[],
+        help=(
+            "Exercise numbers to disable for this run "
+            "(e.g. --disable 11 12 18). "
+            "Disabled exercises are shown but not scored."
+        ),
+    )
+    args = parser.parse_args()
+
     project_root = os.path.dirname(os.path.abspath(__file__))
     test_dir = os.path.join(project_root, "tests")
     test_files = sorted(glob.glob(os.path.join(test_dir, "test_*.py")))
@@ -206,12 +261,24 @@ def main():
         print("No test files found in tests/")
         sys.exit(1)
 
+    # Build unified set of disabled exercise numbers (file + CLI args).
+    disabled_from_file = _load_disabled_from_file(project_root)
+    disabled_from_args = {n.zfill(2) for n in args.disable}
+    disabled: set[str] = disabled_from_file | disabled_from_args
+
+    # Validate disabled numbers
+    unknown = disabled - set(EXERCISE_NAMES.keys())
+    if unknown:
+        print(f"Warning: unknown exercise numbers in --disable: {', '.join(sorted(unknown))}")
+
     results: dict[str, _ProblemCollector] = {}
     for filepath in test_files:
         match = re.search(r"test_(\d{2})_", os.path.basename(filepath))
         if not match:
             continue
         num = match.group(1)
+        if num in disabled:
+            continue  # skip running tests for disabled exercises
         results[num] = _run_tests_for_file(filepath)
 
     # Print scoreboard
@@ -233,6 +300,9 @@ def main():
     print()
     print(_colorize("Exercise Progress", BOLD))
     print(_colorize("=================", BOLD))
+    if disabled:
+        note = f"  (Disabled: {', '.join(sorted(disabled))} — not counted in score)"
+        print(_colorize(note, DIM) if use_color else note)
     print()
     print(header)
     print(sep)
@@ -244,6 +314,34 @@ def main():
 
     for num in sorted(EXERCISE_NAMES.keys()):
         name = EXERCISE_NAMES[num]
+
+        if num in disabled:
+            # Show the row as disabled — no tests run, not counted in totals.
+            if use_color:
+                d_color = _EXERCISE_COLOR.get(num, "")
+                num_cell = DIM + d_color + f" {num} " + RESET
+                disabled_name = f"{name} (disabled)"
+                rest_text = (
+                    f"| {disabled_name:<{col_name - 2}}"
+                    f"| {'--':>{col_prob - 2}} "
+                    f"| {'--':>{col_tests - 2}} "
+                    f"| "
+                )
+                disabled_bar = DIM + "-" * BAR_WIDTH + "  -- " + RESET
+                print(num_cell + DIM + rest_text + RESET + disabled_bar)
+            else:
+                num_cell = f" {num} "
+                disabled_name = f"{name} (disabled)"
+                rest_text = (
+                    f"| {disabled_name:<{col_name - 2}}"
+                    f"| {'--':>{col_prob - 2}} "
+                    f"| {'--':>{col_tests - 2}} "
+                    f"| "
+                )
+                disabled_bar = "-" * BAR_WIDTH + "  -- "
+                print(num_cell + rest_text + disabled_bar)
+            continue
+
         c = results.get(num)
         if c:
             ps, pt = c.problems_solved(), c.problems_total()
@@ -324,8 +422,12 @@ def main():
     weak_domains: list[str] = []
 
     for domain, nums in DOMAINS.items():
-        d_solved = sum(results[n].problems_solved() for n in nums if n in results)
-        d_total  = sum(results[n].problems_total()  for n in nums if n in results)
+        # Only count non-disabled exercises in this domain.
+        active_nums = [n for n in nums if n not in disabled]
+        d_solved = sum(results[n].problems_solved() for n in active_nums if n in results)
+        d_total  = sum(results[n].problems_total()  for n in active_nums if n in results)
+        disabled_count = len(nums) - len(active_nums)
+
         frac     = d_solved / d_total if d_total else 0
         label    = _domain_label(d_solved, d_total)
 
@@ -343,21 +445,25 @@ def main():
             mini = "#" * filled_mini + "." * empty_mini
 
         frac_str = f"{d_solved}/{d_total}"
+        if disabled_count:
+            frac_str += f" (-{disabled_count})"
 
         if use_color:
             if label == "Mastered":
                 label_colored = GREEN + label + RESET
             elif label in ("Proficient", "Strong"):
                 label_colored = YELLOW + label + RESET
+            elif d_total == 0 and disabled_count > 0:
+                label_colored = DIM + "Disabled" + RESET
             else:
                 label_colored = DIM + label + RESET
             d_color = DOMAIN_COLORS.get(domain, "")
             swatch = d_color + "■" + RESET + " "
         else:
-            label_colored = label
+            label_colored = "Disabled" if d_total == 0 and disabled_count > 0 else label
             swatch = ""
 
-        print(f"  {swatch}{domain:<{DOMAIN_COL}} {mini} {frac_str:<6} {label_colored}")
+        print(f"  {swatch}{domain:<{DOMAIN_COL}} {mini} {frac_str:<10} {label_colored}")
 
         if frac < 0.5 and d_total > 0:
             weak_domains.append(domain)
@@ -366,11 +472,11 @@ def main():
 
     # Focus recommendation
     if overall_pct == 100:
-        focus_line = "All domains mastered. You are interview-ready."
+        focus_line = "All active domains mastered. You are interview-ready."
     elif weak_domains:
         focus_line = "Focus next on: " + ", ".join(weak_domains)
     else:
-        focus_line = "All domains at least 50% — keep pushing to master each one."
+        focus_line = "All active domains at least 50% — keep pushing to master each one."
 
     print(f"  {focus_line}")
     print()
