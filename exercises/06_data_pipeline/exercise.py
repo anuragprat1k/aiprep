@@ -56,7 +56,15 @@ def pad_sequences(
     Returns:
         Padded tensor of shape (batch_size, padded_length).
     """
-    raise NotImplementedError()
+    if max_len is None:
+        max_len = max(len(t) for t in sequences)
+    # truncate or pad each tensor
+    B = len(sequences)
+    padded = torch.full((B, max_len), pad_value, dtype=sequences[0].dtype)
+    for i, t in enumerate(sequences):
+        sz = min(len(t), max_len)
+        padded[i][:sz] = t[:sz]
+    return padded
 
 
 def create_attention_mask(
@@ -85,7 +93,7 @@ def create_attention_mask(
     Returns:
         Binary mask of same shape as input_ids. dtype should be torch.long.
     """
-    raise NotImplementedError()
+    return torch.where(input_ids == pad_token_id, 0, 1)
 
 
 def create_causal_mask(seq_len: int) -> torch.Tensor:
@@ -112,7 +120,7 @@ def create_causal_mask(seq_len: int) -> torch.Tensor:
     Returns:
         Boolean tensor of shape (seq_len, seq_len). True = attend, False = mask.
     """
-    raise NotImplementedError()
+    return torch.tril(torch.ones(seq_len, seq_len, dtype=torch.bool))
 
 
 def collate_fn(
@@ -146,7 +154,23 @@ def collate_fn(
             'attention_mask': (batch_size, max_seq_len) binary mask
             'labels': (batch_size, max_seq_len) padded tensor (only if present in input)
     """
-    raise NotImplementedError()
+    batch_size = len(batch)
+    input_ids = [b['input_ids'] for b in batch]
+    input_padded = pad_sequences(input_ids, pad_value=pad_token_id) # B,T
+    label_padded = None
+    if 'labels' in batch[0]:
+        labels = [b['labels'] for b in batch]
+        label_padded = pad_sequences(labels, pad_value=-100) #B,T
+    max_seq_len = input_padded.shape[1]
+    attention_mask = create_attention_mask(input_padded, pad_token_id=pad_token_id)
+    result =  {
+        'input_ids': input_padded,
+        'attention_mask': attention_mask,
+    }
+    if label_padded is not None:
+        result['labels'] = label_padded
+    return result
+
 
 
 def create_shifted_labels(
@@ -184,4 +208,7 @@ def create_shifted_labels(
             inputs: (batch_size, seq_len - 1)
             labels: (batch_size, seq_len - 1) with padding positions set to ignore_index
     """
-    raise NotImplementedError()
+    inputs, labels = input_ids[:, :-1], input_ids[:, 1:]
+    labels = torch.where(labels == pad_token_id, ignore_index, labels)
+    return inputs, labels
+
