@@ -55,7 +55,13 @@ def sinusoidal_positional_encoding(
     Returns:
         Positional encoding tensor of shape (max_len, d_model).
     """
-    raise NotImplementedError()
+    inv_freq = 1 / (10000 ** (torch.arange(0, d_model, 2) / d_model))
+    positions = torch.arange(max_len).unsqueeze(1)  # (max_len, 1)
+    angle_rates = positions * inv_freq  # (max_len, d_model//2)
+    pe = torch.zeros(max_len, d_model)
+    pe[:, 0::2] = torch.sin(angle_rates)  # Even dimensions
+    pe[:, 1::2] = torch.cos(angle_rates)  # Odd dimensions
+    return pe
 
 
 class RotaryPositionalEmbedding(nn.Module):
