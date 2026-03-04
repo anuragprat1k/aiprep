@@ -88,8 +88,21 @@ def assign_layers_to_stages(
         >>> assign_layers_to_stages(10, 4)
         [[0, 1, 2], [3, 4, 5], [6, 7], [8, 9]]
     """
-    raise NotImplementedError()
-
+    min_per_stage = num_layers // num_stages
+    extra = num_layers % num_stages
+    assigned = []
+    layer_idx = 0
+    for _ in range(num_stages):
+        stage = []
+        for _ in range(min_per_stage):
+            stage.append(layer_idx)
+            layer_idx += 1
+        if extra > 0:
+            stage.append(layer_idx)
+            layer_idx += 1
+            extra -= 1
+        assigned.append(stage)
+    return assigned
 
 def gpipe_bubble_fraction(num_stages: int, num_microbatches: int) -> float:
     """Compute the pipeline bubble fraction for the GPipe schedule.
@@ -119,7 +132,7 @@ def gpipe_bubble_fraction(num_stages: int, num_microbatches: int) -> float:
         >>> gpipe_bubble_fraction(4, 16)  # 3/(3+16) ≈ 0.1579
         0.15789473684210525
     """
-    raise NotImplementedError()
+    return (num_stages - 1) / (num_stages - 1 + num_microbatches)
 
 
 def gpipe_clock_cycles(num_stages: int, num_microbatches: int) -> int:
@@ -148,7 +161,7 @@ def gpipe_clock_cycles(num_stages: int, num_microbatches: int) -> int:
         >>> gpipe_clock_cycles(1, 8)   # 2*(1+8-1) = 16
         16
     """
-    raise NotImplementedError()
+    return 2 * (num_stages + num_microbatches - 1)
 
 
 def gpipe_schedule(
@@ -185,7 +198,16 @@ def gpipe_schedule(
         [(0, 0, 'F'), (1, 0, 'F'), (0, 1, 'F'), (1, 1, 'F'),
          (1, 0, 'B'), (0, 0, 'B'), (1, 1, 'B'), (0, 1, 'B')]
     """
-    raise NotImplementedError()
+    sched = []
+    for m in range(num_microbatches):
+        for s in range(num_stages):
+            sched.append((s, m, 'F'))
+    for m in range(num_microbatches):
+        for s in range(num_stages-1, -1, -1):
+            sched.append((s,m,'B'))
+    return sched
+    
+
 
 
 def peak_pipeline_activations(
@@ -218,4 +240,4 @@ def peak_pipeline_activations(
         >>> peak_pipeline_activations(4, 8, 1024 * 1024)
         8388608
     """
-    raise NotImplementedError()
+    return num_microbatches * bytes_per_microbatch
