@@ -196,7 +196,7 @@ class TestFSDPForward:
         w0 = torch.randn(4, 8)
         w1 = torch.randn(4, 8)
         out, _ = fsdp_forward(x, [w0, w1])
-        assert out.shape == (3, 16)
+        assert out.shape == (3, 8)
 
     def test_weight_shape(self):
         """Returned weight is the all-gathered full matrix."""

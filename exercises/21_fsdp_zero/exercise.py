@@ -85,7 +85,9 @@ def reduce_scatter(
         >>> result[1]   # chunk 1 of (a + b)
         tensor([[10., 12.]])
     """
-    raise NotImplementedError()
+    assert shards[0].shape[0] % len(shards) == 0, "shards must be divisible by num workers for scatter"
+    reduced = sum(shards)
+    return list(torch.chunk(reduced, chunks = len(shards), dim = 0))
 
 
 def all_gather(
@@ -113,7 +115,7 @@ def all_gather(
         >>> torch.equal(result[0], result[1])
         True
     """
-    raise NotImplementedError()
+    return [torch.cat(shards, dim=0) for _ in range(len(shards))]
 
 
 def zero_memory_per_gpu(
@@ -156,7 +158,19 @@ def zero_memory_per_gpu(
         >>> mem['zero3'] < mem['zero2'] < mem['zero1'] < mem['baseline']
         True
     """
-    raise NotImplementedError()
+    param_sz, grad_sz, optim_sz = 2 if mixed_precision else 4, 2 if mixed_precision else 4, 12
+    baseline = num_params * (param_sz + grad_sz + optim_sz) 
+    # sharded optim_sz across world_size
+    zero1 = num_params * (param_sz + grad_sz + optim_sz / world_size )
+    # zero1 + sharded grad_sz
+    zero2 = num_params * (param_sz + (grad_sz + optim_sz) / world_size)
+    zero3 = baseline / world_size
+    return {
+        'baseline' : baseline,
+        'zero1': zero1,
+        'zero2': zero2,
+        'zero3': zero3,
+    }
 
 
 def fsdp_forward(
@@ -197,7 +211,12 @@ def fsdp_forward(
         >>> out.shape
         torch.Size([2, 4])
     """
-    raise NotImplementedError()
+    w = all_gather(weight_shards)
+    output = x @ w[0].T
+    if bias is not None:
+        # b = all_gather(bias)
+        output += bias
+    return output, w[0]
 
 
 def fsdp_backward(
@@ -246,4 +265,8 @@ def fsdp_backward(
         >>> gw_shards[0].shape
         torch.Size([2, 3])
     """
-    raise NotImplementedError()
+    grad_input = grad_output @ weight
+    grad_w = grad_output.T @ x
+    # rs = reduce_scatter([grad_w] * world_size)
+    grad_weight_shards = list(torch.chunk(grad_w, world_size, dim=0))
+    return grad_input, grad_weight_shards
