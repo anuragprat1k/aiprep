@@ -52,7 +52,19 @@ def compute_gae(
     Returns:
         Tensor of shape (T,) — advantage estimate for each timestep.
     """
-    raise NotImplementedError()
+    if rewards is None:
+        return None
+    
+    T = rewards.shape[0]
+    adv = torch.zeros_like(rewards)
+
+    # last timestep
+    adv[-1] = rewards[-1] + gamma * next_value - values[-1]
+
+    for i in range(T-2, -1, -1):
+        delta = rewards[i] + gamma * values[i+1] - values[i]
+        adv[i] = delta + gamma * lam * adv[i+1]
+    return adv
 
 
 def ppo_clip_loss(
@@ -88,7 +100,9 @@ def ppo_clip_loss(
     Returns:
         Scalar tensor — the mean PPO clipped loss (negated for minimization).
     """
-    raise NotImplementedError()
+    ratio = (log_probs - old_log_probs).exp()
+    L = torch.min(ratio * advantages, torch.clamp(ratio, min=1-clip_epsilon, max=1+clip_epsilon) * advantages)
+    return -L.mean()
 
 
 def reward_model_loss(
@@ -112,7 +126,7 @@ def reward_model_loss(
     Returns:
         Scalar tensor — mean loss over the batch.
     """
-    raise NotImplementedError()
+    return -(rewards_chosen - rewards_rejected).sigmoid().log().mean()
 
 
 def dpo_loss(
@@ -151,7 +165,9 @@ def dpo_loss(
     Returns:
         Scalar tensor — mean DPO loss over the batch.
     """
-    raise NotImplementedError()
+    implicit_reward_chosen = policy_chosen_logps - ref_chosen_logps
+    implicit_reward_rejected = policy_rejected_logps - ref_rejected_logps
+    return - ((implicit_reward_chosen - implicit_reward_rejected) * beta).sigmoid().log().mean()
 
 
 def grpo_advantages(
@@ -180,4 +196,6 @@ def grpo_advantages(
         Each row should have zero mean and unit standard deviation.
         If a row has zero std (all rewards equal), return zeros for that row.
     """
-    raise NotImplementedError()
+    std = rewards.std(dim=-1, keepdim=True).clamp(min=1e-8)
+    # std = torch.where(std == 0, torch.ones_like(std), std)
+    return (rewards - rewards.mean(dim=-1, keepdim=True)) / std
