@@ -62,8 +62,36 @@ def pack_sequences(
               where each position has the sub-sequence index (0-based within
               each row) or -1 for padding.
     """
-    raise NotImplementedError()
+    rows_packed, current_row = [], []
+    row_seq_ids, current_seq_ids = [], []
+    for seq_id, seq in enumerate(sequences):
+        # can add each seq in one go, just need to decide if it goes on this row or next
+        sep_len = 1 if separator_token_id is not None and len(current_row) > 0 else 0
+        this_row = len(current_row) + sep_len + len(seq) <= max_seq_len
+        if not this_row:
+            # finish last row
+            pad_len = max_seq_len - len(current_row) - sep_len
+            if separator_token_id is not None:
+                current_row.append(separator_token_id)
+                current_seq_ids.append(-1)
+            rows_packed.append(current_row + [pad_token_id] * pad_len)
+            row_seq_ids.append(current_seq_ids + [-1] * pad_len)
+            current_row, current_seq_ids = [], []
+        
+        current_row.extend(seq)
+        current_seq_ids.extend([seq_id] * len(seq))
+    
+    # final padding
+    if len(current_row) > 0:
+        sep_len = 1 if separator_token_id is not None and len(current_row) > 0 else 0
+        pad_len = max_seq_len - len(current_row) - sep_len
+        if separator_token_id is not None:
+                current_row.append(separator_token_id)
+                current_seq_ids.append(-1)
+        rows_packed.append(current_row + [pad_token_id] * pad_len)
+        row_seq_ids.append(current_seq_ids + [-1] * pad_len)
 
+    return torch.tensor(rows_packed), torch.tensor(row_seq_ids)
 
 def create_packing_attention_mask(sequence_ids: torch.Tensor) -> torch.Tensor:
     """Create a block-diagonal attention mask for packed sequences.
@@ -83,7 +111,9 @@ def create_packing_attention_mask(sequence_ids: torch.Tensor) -> torch.Tensor:
         Boolean attention mask of shape (batch, seq_len, seq_len).
         True = allowed to attend, False = masked out.
     """
-    raise NotImplementedError()
+    ids_row = sequence_ids.unsqueeze(1) # B, 1, seq_len
+    ids_col = sequence_ids.unsqueeze(2) # B, seq_len, 1
+    return (ids_row == ids_col) & (ids_row != -1)
 
 
 def create_packing_position_ids(sequence_ids: torch.Tensor) -> torch.Tensor:
@@ -102,7 +132,20 @@ def create_packing_position_ids(sequence_ids: torch.Tensor) -> torch.Tensor:
     Returns:
         Position IDs tensor of shape (batch, seq_len), dtype long.
     """
-    raise NotImplementedError()
+    position_ids = torch.zeros_like(sequence_ids)
+    B, S = sequence_ids.shape
+    for b in range(B):
+        counter = {}
+        for s in range(S):
+            tok = sequence_ids[b,s].item()
+            if tok == -1:
+                break
+            if tok not in counter:
+                counter[tok] = 0
+            position_ids[b,s] = counter[tok]
+            counter[tok] += 1
+    return position_ids
+
 
 
 def compute_packing_efficiency(
@@ -126,4 +169,17 @@ def compute_packing_efficiency(
             "naive_rows": int — number of rows without packing (one seq per row)
             "speedup": float — naive_rows / num_packed_rows
     """
-    raise NotImplementedError()
+    total_tokens = sum(len(s) for s in sequences)
+    total_slots = num_packed_rows * max_seq_len
+    padding_tokens = total_slots - total_tokens
+    packing_efficiency = total_tokens / total_slots
+    naive_rows = len(sequences)
+    speedup = naive_rows / num_packed_rows
+    return {
+        "total_tokens": total_tokens,
+        "total_slots": total_slots,
+        "padding_tokens": padding_tokens,
+        "packing_efficiency": packing_efficiency,
+        "naive_rows": naive_rows,
+        "speedup": speedup
+    }
