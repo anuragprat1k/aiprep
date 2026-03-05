@@ -62,7 +62,10 @@ def top_k_gating(
         >>> weights.sum(dim=-1)
         tensor([1.0000])
     """
-    raise NotImplementedError()
+    softmax = F.softmax(router_logits, dim=-1) # num_tokens, num_exp
+    weights, indices = torch.topk(softmax, top_k, dim=-1) # numtokens, topk
+    weights = weights / weights.sum(dim=-1, keepdim=True)
+    return weights, indices
 
 
 def load_balancing_loss(
@@ -108,8 +111,16 @@ def load_balancing_loss(
         Fedus et al., "Switch Transformers: Scaling to Trillion Parameter
         Models with Simple and Efficient Sparsity", NeurIPS 2022.
     """
-    raise NotImplementedError()
+    topk = expert_indices.shape[1]
+    one_hot = F.one_hot(expert_indices, num_classes=num_experts) # num_toks, top_k, num_experts
+    expert_counts = one_hot.sum(dim=1) # num_toks, num_experts
+    f = expert_counts.float().mean(dim=0) # num_experts
 
+    probs = F.softmax(router_logits, dim=-1) # num_token, num_experts
+    p = probs.mean(dim=0)
+    return num_experts * (f * p).sum()
+
+ 
 
 class ExpertFFN(nn.Module):
     """A single expert feed-forward network using SwiGLU activation.
@@ -139,7 +150,10 @@ class ExpertFFN(nn.Module):
             d_ff: Intermediate (hidden) dimension; typically 4 * d_model.
         """
         super().__init__()
-        raise NotImplementedError()
+        self.d_model, self.d_ff = d_model, d_ff
+        self.W1 = nn.Linear(d_model, d_ff, bias=False)
+        self.W_gate = nn.Linear(d_model, d_ff, bias=False)
+        self.W2 = nn.Linear(d_ff, d_model, bias=False)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Forward pass.
@@ -152,7 +166,10 @@ class ExpertFFN(nn.Module):
         Returns:
             Output tensor. Shape: (*, d_model)
         """
-        raise NotImplementedError()
+        res = F.silu(self.W1(x)) # *, d_ff
+        res = res * self.W_gate(x) # *, d_ff * *,dff element wise mul
+        return self.W2(res)
+
 
 
 class MoELayer(nn.Module):
@@ -200,7 +217,10 @@ class MoELayer(nn.Module):
         """
         super().__init__()
         assert top_k <= num_experts, "top_k cannot exceed num_experts"
-        raise NotImplementedError()
+        self.d_model, self.d_ff = d_model, d_ff
+        self.num_experts, self.top_k = num_experts, top_k
+        self.router = nn.Linear(d_model, num_experts, bias=False)
+        self.experts = nn.ModuleList([ExpertFFN(d_model, d_ff) for _ in range(num_experts)])
 
     def forward(
         self, x: torch.Tensor
@@ -224,5 +244,36 @@ class MoELayer(nn.Module):
             - output: Same shape as x.
             - aux_loss: Scalar load-balancing loss (add to training loss
                         scaled by a small coefficient, e.g. 1e-2).
+        
+        1. Flatten (batch, seq_len, d_model) → (T, d_model)  where T = B * S
+        2. router linear → logits (T, num_experts)
+        3. top_k_gating  → gate_weights (T, top_k), expert_indices (T, top_k)
+        4. For each expert i:
+             a. Find which tokens are assigned to expert i.
+             b. Run expert i on those tokens in one batched call.
+             c. Weight each output by the corresponding gate weight.
+             d. Scatter-add weighted outputs into the result buffer.
+        5. Compute load_balancing_loss.
+        6. Reshape output back to (batch, seq_len, d_model).
+        7. Return (output, aux_loss).
         """
-        raise NotImplementedError()
+        orig_shape = x.shape
+        x_flat = x.view(-1, x.size(-1)) # B, S, d_model
+        logits = self.router(x_flat) #d_model, num_exerts x T, d_model -> T, num_experts
+        weights, indices = top_k_gating(router_logits=logits, num_experts=self.num_experts, top_k=self.top_k) # T, top_k
+
+        output = torch.zeros_like(x_flat) # T, d_model
+
+        for i, expert in enumerate(self.experts):
+            token_ids, topk_pos = (indices == i).nonzero(as_tuple=True)
+            if len(token_ids) == 0:
+                continue
+
+            expert_input = x_flat[token_ids]
+            expert_output = expert(expert_input)
+            expert_weights = weights[token_ids, topk_pos].unsqueeze(-1)
+            output.index_add_(0, token_ids, expert_weights*expert_output)
+        
+        aux_loss = load_balancing_loss(router_logits=logits, expert_indices=indices, num_experts=self.num_experts)
+        output = output.view(orig_shape)
+        return output, aux_loss
