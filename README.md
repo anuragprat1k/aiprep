@@ -42,6 +42,7 @@ Work through them without AI tools — that's the interview constraint.
 | 20 | Data Parallelism (DDP) | AllReduce, gradient sync, DDP memory model | 15 min |
 | 21 | FSDP / ZeRO | ReduceScatter, AllGather, ZeRO-1/2/3 memory, FSDP forward/backward | 20 min |
 | 22 | Pipeline Parallelism | Layer assignment, GPipe schedule, bubble fraction | 15 min |
+| 23 | Vocab Parallel Cross Entropy | Distributed CE loss without all-gathering logits | 15 min |
 
 ### How to practice
 
