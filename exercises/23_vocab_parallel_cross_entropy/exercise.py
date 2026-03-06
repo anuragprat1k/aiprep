@@ -47,7 +47,11 @@ def naive_cross_entropy_parallel(
     Returns:
         Scalar loss tensor (mean over valid tokens).
     """
-    raise NotImplementedError()
+    logits = torch.cat(logit_shards, dim=-1)  # (batch_seq, vocab_size)
+    loss = torch.nn.functional.cross_entropy(
+        logits, labels, ignore_index=ignore_index, reduction="mean"
+    )
+    return loss
 
 
 def vocab_parallel_log_sum_exp(
@@ -70,7 +74,12 @@ def vocab_parallel_log_sum_exp(
     Returns:
         log-sum-exp values, shape (batch_seq,).
     """
-    raise NotImplementedError()
+    # logit_shards # B, vocab // N
+    local_max = torch.stack([logit_shard.max(dim=-1).values for logit_shard in logit_shards], dim=0) # N, B
+    global_max = local_max.max(dim=0).values # B
+    local_exp_sum = torch.stack([torch.exp(logit_shard - global_max.unsqueeze(-1)).sum(dim=-1) for logit_shard in logit_shards], dim=0) # N, B
+    global_exp_sum = local_exp_sum.sum(dim=0) # B
+    return global_max + torch.log(global_exp_sum) # B
 
 
 def vocab_parallel_target_logits(
@@ -93,8 +102,18 @@ def vocab_parallel_target_logits(
     Returns:
         Target logit values, shape (batch_seq,).
     """
-    raise NotImplementedError()
+    shard_vocab_size = logit_shards[0].shape[1]
+    target_logits = torch.zeros_like(labels) # (B,)
+    vocab_start_tensor = torch.tensor(vocab_start_indices, device=labels.device) # (N,)
 
+    stacked = torch.stack(logit_shards, dim=0) # N,B,v'
+    local_labels = labels.unsqueeze(0) - vocab_start_tensor.unsqueeze(-1) # (1,B) - (N,1) -> (N,B)
+    local_labels = local_labels.clamp(min=0, max=shard_vocab_size-1) # (N,B)
+
+    gathered = stacked.gather(-1, local_labels.unsqueeze(-1)).squeeze(-1) #N, B
+    vocab_ends = vocab_start_tensor + shard_vocab_size
+    in_shard = (labels.unsqueeze(0) >= vocab_start_tensor.unsqueeze(-1)) & (labels.unsqueeze(0) < vocab_ends.unsqueeze(-1))
+    return (gathered * in_shard).sum(dim=0)
 
 def vocab_parallel_cross_entropy(
     logit_shards: list[torch.Tensor],
@@ -116,7 +135,12 @@ def vocab_parallel_cross_entropy(
     Returns:
         Scalar loss tensor (mean over valid tokens).
     """
-    raise NotImplementedError()
+    vocab_log_sum_exp = vocab_parallel_log_sum_exp(logit_shards) # (B,)
+    vocab_start_indices = [i * logit_shards[0].shape[1] for i in range(len(logit_shards))]
+    vocab_target_logits = vocab_parallel_target_logits(logit_shards, labels, vocab_start_indices) # (B,)
+    loss_per_token = vocab_log_sum_exp - vocab_target_logits # (B,)
+    valid_mask = labels != ignore_index
+    return loss_per_token[valid_mask].mean() if valid_mask.any() else torch.tensor(0.0, device=labels.device)
 
 
 def estimate_memory_savings(
@@ -144,4 +168,15 @@ def estimate_memory_savings(
             - "naive_total_bytes": Total memory across all GPUs (naive)
             - "parallel_total_bytes": Total memory across all GPUs (parallel)
     """
-    raise NotImplementedError()
+    naive_bytes_per_gpu = batch_seq_len * vocab_size * dtype_bytes
+    parallel_bytes_per_gpu = batch_seq_len * (vocab_size // num_gpus) * dtype_bytes
+    savings_ratio = naive_bytes_per_gpu / parallel_bytes_per_gpu if parallel_bytes_per_gpu > 0 else float('inf')
+    naive_total_bytes = naive_bytes_per_gpu * num_gpus
+    parallel_total_bytes = parallel_bytes_per_gpu * num_gpus
+    return {
+        "naive_bytes_per_gpu": naive_bytes_per_gpu,
+        "parallel_bytes_per_gpu": parallel_bytes_per_gpu,
+        "savings_ratio": savings_ratio,
+        "naive_total_bytes": naive_total_bytes,
+        "parallel_total_bytes": parallel_total_bytes,
+    }
