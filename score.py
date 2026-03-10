@@ -54,6 +54,10 @@ EXERCISE_NAMES = {
     "21": "FSDP / ZeRO",
     "22": "Pipeline Parallelism",
     "23": "Vocab Parallel Cross Entropy",
+    "24": "Dist Primitives",
+    "25": "Dist Autograd",
+    "26": "Dist Mesh & Loss",
+    "27": "Dist Vocab Parallel CE",
 }
 
 # Thematic groupings for the domain readiness breakdown.
@@ -62,7 +66,7 @@ DOMAINS: dict[str, list[str]] = {
     "Training Efficiency":  ["10", "13", "14", "16"],
     "Inference & Serving":  ["09", "15", "17"],
     "Post-Training / RL":   ["11", "12"],
-    "Distributed Training": ["18", "20", "21", "22", "23"],
+    "Distributed Training": ["18", "20", "21", "22", "23", "24", "25", "26", "27"],
 }
 
 # Overall confidence levels keyed by (min_pct_inclusive, max_pct_inclusive).
