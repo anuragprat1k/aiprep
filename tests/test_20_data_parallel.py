@@ -1,218 +1,150 @@
 """
-Tests for Exercise 20: Data Parallel Training (DDP)
+Tests for Exercise 20: DDP (real torch.distributed).
 """
 
 import os
 import sys
+import typing
 
 import pytest
 import torch
+import torch.distributed as dist
 
 _PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
 
+from exercises.dist_test_utils import run_workers, setup_dist, teardown_dist
 from tests.conftest import _import_exercise
 
-_mod = _import_exercise("20_data_parallel")
-all_reduce = _mod.all_reduce
-broadcast = _mod.broadcast
-ddp_sync_gradients = _mod.ddp_sync_gradients
-ddp_memory_per_gpu = _mod.ddp_memory_per_gpu
+
+def _load_mod():
+    return _import_exercise("20_data_parallel")
 
 
-# ============================================================================
-# all_reduce
-# ============================================================================
+# ---------------------------------------------------------------------------
+# Workers
+# ---------------------------------------------------------------------------
+
+def _broadcast_worker(rank, world_size, port, results, src_params, zero_shapes, src):
+    setup_dist(rank, world_size, port)
+    try:
+        mod = _load_mod()
+        group = typing.cast(dist.ProcessGroup, dist.new_group(list(range(world_size))))
+        if rank == src:
+            params = [p.clone() for p in src_params]
+        else:
+            params = [torch.zeros(s) for s in zero_shapes]
+        mod.ddp_broadcast_params(params, src=src, group=group)
+        results[rank] = [p.clone() for p in params]
+    finally:
+        teardown_dist()
 
 
-class TestAllReduce:
-    def test_two_workers_sum(self, tolerance):
-        """Sum of two shards is returned to both workers."""
-        a = torch.tensor([1.0, 2.0, 3.0])
-        b = torch.tensor([4.0, 5.0, 6.0])
-        result = all_reduce([a, b])
-        expected = torch.tensor([5.0, 7.0, 9.0])
-        assert torch.allclose(result[0], expected, **tolerance)
-        assert torch.allclose(result[1], expected, **tolerance)
-
-    def test_all_workers_receive_same_value(self, tolerance):
-        """Every worker's output tensor is identical."""
-        shards = [torch.randn(8) for _ in range(4)]
-        result = all_reduce(shards)
-        for i in range(1, 4):
-            assert torch.allclose(result[0], result[i], **tolerance)
-
-    def test_output_length_matches_input(self):
-        """Number of output tensors equals number of input shards."""
-        shards = [torch.randn(5) for _ in range(6)]
-        result = all_reduce(shards)
-        assert len(result) == 6
-
-    def test_sum_is_correct_for_four_workers(self, tolerance):
-        """Verify element-wise sum for four workers."""
-        shards = [torch.ones(4) * (i + 1) for i in range(4)]  # 1, 2, 3, 4
-        result = all_reduce(shards)
-        expected = torch.ones(4) * 10.0
-        assert torch.allclose(result[0], expected, **tolerance)
-
-    def test_output_is_independent_copy(self):
-        """Mutating one output should not affect another."""
-        shards = [torch.ones(3), torch.ones(3)]
-        result = all_reduce(shards)
-        result[0].fill_(99.0)
-        assert not torch.allclose(result[0], result[1])
-
-    def test_2d_tensors(self, tolerance):
-        """Works on 2-D tensors."""
-        a = torch.ones(2, 3)
-        b = torch.ones(2, 3) * 2
-        result = all_reduce([a, b])
-        assert result[0].shape == (2, 3)
-        assert torch.allclose(result[0], torch.ones(2, 3) * 3, **tolerance)
-
-    def test_single_worker(self, tolerance):
-        """With one worker, output equals input."""
-        t = torch.tensor([1.0, 2.0, 3.0])
-        result = all_reduce([t])
-        assert torch.allclose(result[0], t, **tolerance)
+def _sync_grads_worker(rank, world_size, port, results, per_rank_grads):
+    setup_dist(rank, world_size, port)
+    try:
+        mod = _load_mod()
+        group = typing.cast(dist.ProcessGroup, dist.new_group(list(range(world_size))))
+        grads = [g.clone() for g in per_rank_grads[rank]]
+        mod.ddp_sync_gradients(grads, group)
+        results[rank] = [g.clone() for g in grads]
+    finally:
+        teardown_dist()
 
 
-# ============================================================================
-# broadcast
-# ============================================================================
+def _step_worker(rank, world_size, port, results, init_params, per_rank_grads, lr):
+    setup_dist(rank, world_size, port)
+    try:
+        mod = _load_mod()
+        group = typing.cast(dist.ProcessGroup, dist.new_group(list(range(world_size))))
+        params = [p.clone() for p in init_params]
+        grads = [g.clone() for g in per_rank_grads[rank]]
+        mod.ddp_step(params, grads, lr, group)
+        results[rank] = [p.clone() for p in params]
+    finally:
+        teardown_dist()
 
 
-class TestBroadcast:
-    def test_returns_correct_number_of_copies(self):
-        """Returns exactly num_workers copies."""
-        t = torch.randn(4)
-        result = broadcast(t, 5)
-        assert len(result) == 5
+# ---------------------------------------------------------------------------
+# Tests
+# ---------------------------------------------------------------------------
 
-    def test_all_copies_equal_source(self, tolerance):
-        """Every copy equals the source tensor."""
-        t = torch.tensor([1.0, 2.0, 3.0])
-        result = broadcast(t, 4)
-        for copy in result:
-            assert torch.allclose(copy, t, **tolerance)
+class TestBroadcastParams:
+    def test_all_ranks_match_src(self):
+        torch.manual_seed(0)
+        src_params = [torch.randn(4, 3), torch.randn(5)]
+        shapes = [tuple(p.shape) for p in src_params]
+        N = 3
+        results = run_workers(
+            _broadcast_worker, N,
+            src_params=src_params, zero_shapes=shapes, src=0,
+        )
+        for rank in range(N):
+            for got, want in zip(results[rank], src_params):
+                assert torch.allclose(got, want, atol=1e-6)
 
-    def test_copies_are_independent(self):
-        """Mutating one copy does not affect others."""
-        t = torch.tensor([1.0, 2.0])
-        result = broadcast(t, 3)
-        result[0].fill_(0.0)
-        assert torch.allclose(result[1], t)
-        assert torch.allclose(result[2], t)
-
-    def test_2d_tensor(self, tolerance):
-        """Handles multi-dimensional tensors."""
-        t = torch.randn(3, 4)
-        result = broadcast(t, 2)
-        assert result[0].shape == (3, 4)
-        assert torch.allclose(result[0], t, **tolerance)
-
-    def test_single_worker(self, tolerance):
-        """Works with num_workers=1."""
-        t = torch.tensor([7.0])
-        result = broadcast(t, 1)
-        assert len(result) == 1
-        assert torch.allclose(result[0], t, **tolerance)
+    def test_broadcast_from_non_zero_src(self):
+        torch.manual_seed(1)
+        src_params = [torch.randn(3)]
+        shapes = [(3,)]
+        N = 2
+        results = run_workers(
+            _broadcast_worker, N,
+            src_params=src_params, zero_shapes=shapes, src=1,
+        )
+        for rank in range(N):
+            assert torch.allclose(results[rank][0], src_params[0], atol=1e-6)
 
 
-# ============================================================================
-# ddp_sync_gradients
-# ============================================================================
+class TestSyncGradients:
+    def test_averaged_across_ranks(self):
+        # Rank 0 grads all 1s, rank 1 grads all 3s → mean = 2s
+        per_rank_grads = {
+            0: [torch.ones(4), torch.ones(2, 3)],
+            1: [torch.ones(4) * 3.0, torch.ones(2, 3) * 3.0],
+        }
+        results = run_workers(_sync_grads_worker, 2, per_rank_grads=per_rank_grads)
+        for rank in range(2):
+            assert torch.allclose(results[rank][0], torch.ones(4) * 2.0, atol=1e-6)
+            assert torch.allclose(results[rank][1], torch.ones(2, 3) * 2.0, atol=1e-6)
+
+    def test_all_ranks_identical_after_sync(self):
+        torch.manual_seed(7)
+        per_rank_grads = {r: [torch.randn(5), torch.randn(3, 2)] for r in range(4)}
+        results = run_workers(_sync_grads_worker, 4, per_rank_grads=per_rank_grads)
+        for rank in range(1, 4):
+            for got, ref in zip(results[rank], results[0]):
+                assert torch.allclose(got, ref, atol=1e-6)
+
+    def test_mean_not_sum(self):
+        per_rank_grads = {0: [torch.ones(3)], 1: [torch.ones(3) * 5.0]}
+        results = run_workers(_sync_grads_worker, 2, per_rank_grads=per_rank_grads)
+        # Mean of 1 and 5 is 3 (not 6)
+        assert torch.allclose(results[0][0], torch.ones(3) * 3.0, atol=1e-6)
 
 
-class TestDDPSyncGradients:
-    def test_average_two_workers(self, tolerance):
-        """Gradients from two workers are averaged correctly."""
-        g0 = [torch.tensor([1.0, 2.0]), torch.tensor([3.0])]
-        g1 = [torch.tensor([3.0, 4.0]), torch.tensor([5.0])]
-        avg = ddp_sync_gradients([g0, g1])
-        assert torch.allclose(avg[0], torch.tensor([2.0, 3.0]), **tolerance)
-        assert torch.allclose(avg[1], torch.tensor([4.0]), **tolerance)
+class TestDDPStep:
+    def test_equivalent_to_single_process_full_batch(self):
+        """Running ddp_step on per-rank grads gives the same params as
+        running SGD once on the mean-of-grads on a single process."""
+        torch.manual_seed(42)
+        init_params = [torch.randn(4, 3), torch.randn(4)]
+        per_rank_grads = {
+            0: [torch.randn(4, 3), torch.randn(4)],
+            1: [torch.randn(4, 3), torch.randn(4)],
+        }
+        lr = 0.1
+        mean_grads = [
+            (per_rank_grads[0][i] + per_rank_grads[1][i]) / 2.0
+            for i in range(len(init_params))
+        ]
+        expected = [p - lr * g for p, g in zip(init_params, mean_grads)]
 
-    def test_average_four_workers(self, tolerance):
-        """Average of four identical gradient sets equals the shared value."""
-        shared = [torch.tensor([1.0, 2.0, 3.0]), torch.tensor([4.0])]
-        grads = [shared for _ in range(4)]
-        avg = ddp_sync_gradients(grads)
-        assert torch.allclose(avg[0], shared[0], **tolerance)
-        assert torch.allclose(avg[1], shared[1], **tolerance)
-
-    def test_output_num_params(self):
-        """Output has the same number of tensors as there are parameters."""
-        grads = [[torch.randn(3), torch.randn(2), torch.randn(5)] for _ in range(3)]
-        avg = ddp_sync_gradients(grads)
-        assert len(avg) == 3
-
-    def test_output_shapes_match_input(self):
-        """Each averaged gradient has the same shape as the input gradients."""
-        grads = [[torch.randn(2, 3), torch.randn(4)] for _ in range(2)]
-        avg = ddp_sync_gradients(grads)
-        assert avg[0].shape == (2, 3)
-        assert avg[1].shape == (4,)
-
-    def test_single_worker(self, tolerance):
-        """With one worker, output equals its gradients unchanged."""
-        grads = [[torch.tensor([1.0, 2.0]), torch.tensor([3.0])]]
-        avg = ddp_sync_gradients(grads)
-        assert torch.allclose(avg[0], torch.tensor([1.0, 2.0]), **tolerance)
-
-    def test_averaged_not_summed(self, tolerance):
-        """Ensure result is mean, not sum (divide by world_size)."""
-        g0 = [torch.ones(4)]
-        g1 = [torch.ones(4) * 3.0]
-        avg = ddp_sync_gradients([g0, g1])
-        # Mean of 1 and 3 is 2, not 4 (which would be the sum)
-        assert torch.allclose(avg[0], torch.ones(4) * 2.0, **tolerance)
-
-
-# ============================================================================
-# ddp_memory_per_gpu
-# ============================================================================
-
-
-class TestDDPMemoryPerGPU:
-    def test_mixed_precision_total(self):
-        """fp16 params/grads + fp32 optimizer = 16 bytes/param."""
-        mem = ddp_memory_per_gpu(1_000_000, mixed_precision=True)
-        assert mem["total"] == 16_000_000
-
-    def test_full_precision_total(self):
-        """fp32 params/grads + fp32 optimizer = 20 bytes/param."""
-        mem = ddp_memory_per_gpu(1_000_000, mixed_precision=False)
-        assert mem["total"] == 20_000_000
-
-    def test_mixed_precision_breakdown(self):
-        """Individual components are correct for mixed precision."""
-        mem = ddp_memory_per_gpu(1_000_000, mixed_precision=True)
-        assert mem["parameters"] == 2_000_000   # 2 bytes fp16
-        assert mem["gradients"] == 2_000_000    # 2 bytes fp16
-        assert mem["optimizer"] == 12_000_000   # 12 bytes fp32
-
-    def test_full_precision_breakdown(self):
-        """Individual components are correct for full precision."""
-        mem = ddp_memory_per_gpu(1_000_000, mixed_precision=False)
-        assert mem["parameters"] == 4_000_000
-        assert mem["gradients"] == 4_000_000
-        assert mem["optimizer"] == 12_000_000
-
-    def test_total_equals_sum_of_components(self):
-        """Total must equal sum of parameters + gradients + optimizer."""
-        mem = ddp_memory_per_gpu(500_000, mixed_precision=True)
-        assert mem["total"] == mem["parameters"] + mem["gradients"] + mem["optimizer"]
-
-    def test_scales_linearly_with_num_params(self):
-        """Doubling num_params doubles all memory values."""
-        mem1 = ddp_memory_per_gpu(1_000_000)
-        mem2 = ddp_memory_per_gpu(2_000_000)
-        assert mem2["total"] == 2 * mem1["total"]
-
-    def test_returns_required_keys(self):
-        """Dict must contain all four required keys."""
-        mem = ddp_memory_per_gpu(100)
-        for key in ("parameters", "gradients", "optimizer", "total"):
-            assert key in mem
+        results = run_workers(
+            _step_worker, 2,
+            init_params=init_params, per_rank_grads=per_rank_grads, lr=lr,
+        )
+        for rank in range(2):
+            for got, want in zip(results[rank], expected):
+                assert torch.allclose(got, want, atol=1e-6)

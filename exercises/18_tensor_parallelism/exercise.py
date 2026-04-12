@@ -1,165 +1,113 @@
 """
-Exercise 18: Tensor Parallelism
-================================
+Exercise 18: Tensor Parallelism (Megatron-LM MLP) with real torch.distributed
+==============================================================================
 
-Implement Megatron-LM style tensor parallelism for distributing model layers
-across multiple GPUs.
+Implement Megatron-LM's column-parallel + row-parallel MLP using REAL
+torch.distributed collectives on the gloo backend. Each worker process owns
+one shard of each weight matrix; the functions below operate on THIS rank's
+shards only — world size and rank are implicit via the `group`.
 
-WHY Tensor Parallelism matters:
-    When a single transformer layer is too large to fit on one GPU (e.g., a
-    175B parameter model), we need to split individual layers across GPUs.
-    Tensor parallelism (TP) does this by partitioning weight matrices along
-    specific dimensions so that each GPU computes a portion of the result,
-    then results are combined via all-reduce communication.
+Megatron-LM's key insight for the MLP block:
+    - Column-parallel: split first linear along OUTPUT dim (rows of W).
+      No communication needed — each rank keeps its own output slice.
+    - Row-parallel: split second linear along INPUT dim (columns of W).
+      Each rank computes a partial result; ONE all-reduce sums them.
 
-    Megatron-LM's key insight for the MLP block:
-        - Column-parallel: Split the first linear's weights along the OUTPUT dim.
-          Each GPU gets a shard of the output. No communication needed here.
-        - Row-parallel: Split the second linear's weights along the INPUT dim.
-          Each GPU computes a partial result, then all-reduce sums them.
+Full MLP = one all-reduce per forward pass.
 
-    This gives a full MLP with only ONE all-reduce per forward pass (at the
-    end of the row-parallel linear), which is communication-efficient.
+KEY GOTCHAS (from exercises 24-27):
+    - dist.all_reduce is IN-PLACE. Clone first if you need the original.
+    - Pass `group=group` as a keyword argument.
 
-    For attention, Q/K/V projections are column-parallel (split heads across
-    GPUs) and the output projection is row-parallel.
-
-Dependencies: torch
+Dependencies: torch, torch.distributed
 """
 
-import torch
+from __future__ import annotations
+
 from typing import Optional
 
-
-def all_reduce_sum(shards: list[torch.Tensor]) -> list[torch.Tensor]:
-    """Simulate an all-reduce sum across GPU shards.
-
-    In real distributed training, all-reduce is a collective operation
-    where each GPU ends up with the sum of all GPUs' tensors. Here we
-    simulate it by summing all shards and returning copies.
-
-    Args:
-        shards: List of tensors (one per "GPU"), all same shape.
-
-    Returns:
-        List of tensors, each containing the sum of all input shards.
-    """
-    raise NotImplementedError()
-
-
-def scatter(tensor: torch.Tensor, num_shards: int, dim: int = 0) -> list[torch.Tensor]:
-    """Split a tensor into equal shards along a dimension.
-
-    Args:
-        tensor: Input tensor to split.
-        num_shards: Number of shards to create.
-        dim: Dimension along which to split.
-
-    Returns:
-        List of tensor shards.
-    """
-    raise NotImplementedError()
-
-
-def gather(shards: list[torch.Tensor], dim: int = 0) -> torch.Tensor:
-    """Concatenate shards along a dimension (inverse of scatter).
-
-    Args:
-        shards: List of tensor shards.
-        dim: Dimension along which to concatenate.
-
-    Returns:
-        Concatenated tensor.
-    """
-    raise NotImplementedError()
+import torch
+import torch.distributed as dist
 
 
 def column_parallel_linear(
     x: torch.Tensor,
-    weight_shards: list[torch.Tensor],
-    bias_shards: Optional[list[torch.Tensor]] = None,
-) -> list[torch.Tensor]:
-    """Column-parallel linear layer (split output dimension).
+    weight_shard: torch.Tensor,
+    bias_shard: Optional[torch.Tensor],
+    group: dist.ProcessGroup,
+) -> torch.Tensor:
+    """Column-parallel linear for THIS rank.
 
-    The weight matrix W of shape (out_features, in_features) is split along
-    the output dimension (rows): each GPU has W_i of shape
-    (out_features // num_gpus, in_features).
+    The full weight W has shape (out_features, in_features) and is sharded
+    along dim 0 (output dim). This rank holds `weight_shard` of shape
+    (out_features // N, in_features).
 
-    Each GPU computes: y_i = x @ W_i^T + b_i
-
-    No communication is needed — each GPU just has a different slice of
-    the output. The outputs are later consumed by a row-parallel layer.
+    No communication is required — this rank simply computes its slice of
+    the output.
 
     Args:
-        x: Input tensor, shape (..., in_features). Same x on all "GPUs".
-        weight_shards: List of weight shards, each shape
-                      (out_features // N, in_features).
-        bias_shards: Optional list of bias shards, each shape
-                    (out_features // N,). Can be None for no bias.
+        x: Input tensor, shape (..., in_features). Same on every rank.
+        weight_shard: This rank's weight shard, (out_features // N, in_features).
+        bias_shard: This rank's bias shard, (out_features // N,) or None.
+        group: Process group (unused here, but present for signature symmetry).
 
     Returns:
-        List of output shards, each shape (..., out_features // N).
+        This rank's output shard, shape (..., out_features // N).
     """
     raise NotImplementedError()
 
 
 def row_parallel_linear(
-    x_shards: list[torch.Tensor],
-    weight_shards: list[torch.Tensor],
-    bias: Optional[torch.Tensor] = None,
+    x_shard: torch.Tensor,
+    weight_shard: torch.Tensor,
+    bias: Optional[torch.Tensor],
+    group: dist.ProcessGroup,
 ) -> torch.Tensor:
-    """Row-parallel linear layer (split input dimension) with all-reduce.
+    """Row-parallel linear for THIS rank with all-reduce.
 
-    The weight matrix W of shape (out_features, in_features) is split along
-    the input dimension (columns): each GPU has W_i of shape
-    (out_features, in_features // num_gpus).
+    The full weight W has shape (out_features, in_features) and is sharded
+    along dim 1 (input dim). This rank holds `weight_shard` of shape
+    (out_features, in_features // N).
 
-    Each GPU computes a partial output: y_i = x_i @ W_i^T
-    Then all-reduce sum gives the full output: y = sum(y_i)
-    Finally add bias (only once, not per-shard).
+    Each rank computes a partial output. One all-reduce SUM combines them.
+    Bias (if any) is added exactly once, AFTER the reduction.
 
     Args:
-        x_shards: List of input shards, each shape (..., in_features // N).
-                 Each shard is the output from a column-parallel layer on that GPU.
-        weight_shards: List of weight shards, each shape
-                      (out_features, in_features // N).
-        bias: Optional bias, shape (out_features,). Added AFTER all-reduce.
+        x_shard: This rank's input shard, (..., in_features // N). Comes from
+            the preceding column-parallel layer.
+        weight_shard: This rank's weight shard, (out_features, in_features // N).
+        bias: Full bias, (out_features,), or None. Same tensor on every rank.
+        group: Process group to all-reduce over.
 
     Returns:
-        Output tensor, shape (..., out_features). This is the final result
-        after all-reduce, same on all "GPUs".
+        Output tensor, shape (..., out_features). Identical on every rank.
     """
     raise NotImplementedError()
 
 
 def parallel_mlp(
     x: torch.Tensor,
-    w1_shards: list[torch.Tensor],
-    b1_shards: list[torch.Tensor],
-    w2_shards: list[torch.Tensor],
-    b2: torch.Tensor,
+    w1_shard: torch.Tensor,
+    b1_shard: Optional[torch.Tensor],
+    w2_shard: torch.Tensor,
+    b2: Optional[torch.Tensor],
+    group: dist.ProcessGroup,
 ) -> torch.Tensor:
-    """Full Megatron-LM parallel MLP block.
+    """Full Megatron-LM MLP for THIS rank.
 
-    Architecture:
-        1. Column-parallel first linear: split output dim
-           y_shards = [x @ W1_i^T + b1_i for each GPU]
-        2. GELU activation (applied independently per shard)
-           y_shards = [gelu(y_i) for each GPU]
-        3. Row-parallel second linear: split input dim + all-reduce
-           output = all_reduce(sum([y_i @ W2_i^T])) + b2
-
-    This requires only ONE all-reduce communication for the full MLP,
-    which is the key efficiency win of Megatron-LM's design.
+    Layout:
+        y_shard = GELU(column_parallel_linear(x, w1_shard, b1_shard))
+        out     = row_parallel_linear(y_shard, w2_shard, b2)   # all-reduce
 
     Args:
-        x: Input tensor, shape (..., d_model).
-        w1_shards: First linear weight shards, each (d_ff // N, d_model).
-        b1_shards: First linear bias shards, each (d_ff // N,).
-        w2_shards: Second linear weight shards, each (d_model, d_ff // N).
-        b2: Second linear bias, shape (d_model,). Applied after all-reduce.
+        x: Input, shape (..., d_model). Same on every rank.
+        w1_shard: First linear weight shard, (d_ff // N, d_model).
+        b1_shard: First linear bias shard, (d_ff // N,) or None.
+        w2_shard: Second linear weight shard, (d_model, d_ff // N).
+        b2: Second linear bias, (d_model,) or None. Added once, post-reduce.
+        group: Process group.
 
     Returns:
-        Output tensor, shape (..., d_model).
+        Output tensor, shape (..., d_model). Identical on every rank.
     """
     raise NotImplementedError()

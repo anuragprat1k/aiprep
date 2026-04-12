@@ -1,41 +1,38 @@
 """
-Solution 20: Data Parallel Training (DDP)
+Solution 20: DDP with real torch.distributed
 """
 
+from __future__ import annotations
+
 import torch
+import torch.distributed as dist
 
 
-def all_reduce(shards: list[torch.Tensor]) -> list[torch.Tensor]:
-    total = sum(shards)
-    return [total.clone() for _ in shards]
-
-
-def broadcast(tensor: torch.Tensor, num_workers: int) -> list[torch.Tensor]:
-    return [tensor.clone() for _ in range(num_workers)]
+def ddp_broadcast_params(
+    params: list[torch.Tensor],
+    src: int,
+    group: dist.ProcessGroup,
+) -> None:
+    for p in params:
+        dist.broadcast(p, src=src, group=group)
 
 
 def ddp_sync_gradients(
-    per_worker_grads: list[list[torch.Tensor]],
-) -> list[torch.Tensor]:
-    world_size = len(per_worker_grads)
-    num_params = len(per_worker_grads[0])
-    averaged = []
-    for p in range(num_params):
-        grad_sum = sum(per_worker_grads[w][p] for w in range(world_size))
-        averaged.append(grad_sum / world_size)
-    return averaged
+    grads: list[torch.Tensor],
+    group: dist.ProcessGroup,
+) -> None:
+    world_size = dist.get_world_size(group)
+    for g in grads:
+        dist.all_reduce(g, op=dist.ReduceOp.SUM, group=group)
+        g.div_(world_size)
 
 
-def ddp_memory_per_gpu(
-    num_params: int,
-    mixed_precision: bool = True,
-) -> dict[str, int]:
-    param_bytes = 2 if mixed_precision else 4
-    grad_bytes = param_bytes
-    optimizer_bytes = 12  # fp32 master copy (4) + momentum (4) + variance (4)
-    return {
-        "parameters": param_bytes * num_params,
-        "gradients": grad_bytes * num_params,
-        "optimizer": optimizer_bytes * num_params,
-        "total": (param_bytes + grad_bytes + optimizer_bytes) * num_params,
-    }
+def ddp_step(
+    params: list[torch.Tensor],
+    grads: list[torch.Tensor],
+    lr: float,
+    group: dist.ProcessGroup,
+) -> None:
+    ddp_sync_gradients(grads, group)
+    for p, g in zip(params, grads):
+        p.sub_(g, alpha=lr)

@@ -1,48 +1,58 @@
 """
-Solution 22: Pipeline Parallelism
+Solution 22: Pipeline Parallelism with real torch.distributed (send/recv)
 """
 
+from __future__ import annotations
 
-def assign_layers_to_stages(num_layers: int, num_stages: int) -> list[list[int]]:
-    base = num_layers // num_stages
-    remainder = num_layers % num_stages
-    stages = []
-    layer_idx = 0
-    for s in range(num_stages):
-        count = base + (1 if s < remainder else 0)
-        stages.append(list(range(layer_idx, layer_idx + count)))
-        layer_idx += count
-    return stages
+from typing import Optional
+
+import torch
+import torch.distributed as dist
+import torch.nn.functional as F
 
 
-def gpipe_bubble_fraction(num_stages: int, num_microbatches: int) -> float:
-    return (num_stages - 1) / (num_stages - 1 + num_microbatches)
+def pipeline_forward(
+    microbatch: Optional[torch.Tensor],
+    microbatch_shape: tuple[int, ...],
+    weight: torch.Tensor,
+    bias: Optional[torch.Tensor],
+    rank: int,
+    world_size: int,
+    group: dist.ProcessGroup,
+) -> Optional[torch.Tensor]:
+    if rank == 0:
+        x = microbatch
+    else:
+        x = torch.zeros(microbatch_shape, dtype=weight.dtype)
+        dist.recv(x, src=rank - 1, group=group)
+
+    out = F.linear(x, weight, bias)
+
+    if rank < world_size - 1:
+        dist.send(out.contiguous(), dst=rank + 1, group=group)
+        return None
+    return out
 
 
-def gpipe_clock_cycles(num_stages: int, num_microbatches: int) -> int:
-    return 2 * (num_stages + num_microbatches - 1)
-
-
-def gpipe_schedule(
-    num_stages: int,
+def gpipe_run(
+    microbatches: Optional[list[torch.Tensor]],
+    microbatch_shape: tuple[int, ...],
     num_microbatches: int,
-) -> list[tuple[int, int, str]]:
-    schedule = []
-    # Forward: micro-batches 0..M-1, each flowing through stages 0..P-1
-    for m in range(num_microbatches):
-        for s in range(num_stages):
-            schedule.append((s, m, "F"))
-    # Backward: micro-batches 0..M-1, each flowing through stages P-1..0
-    for m in range(num_microbatches):
-        for s in range(num_stages - 1, -1, -1):
-            schedule.append((s, m, "B"))
-    return schedule
-
-
-def peak_pipeline_activations(
-    num_stages: int,
-    num_microbatches: int,
-    bytes_per_microbatch: int,
-) -> int:
-    # GPipe stores all M microbatch activations before starting backward.
-    return num_microbatches * bytes_per_microbatch
+    weight: torch.Tensor,
+    bias: Optional[torch.Tensor],
+    rank: int,
+    world_size: int,
+    group: dist.ProcessGroup,
+) -> Optional[torch.Tensor]:
+    outputs: list[torch.Tensor] = []
+    for i in range(num_microbatches):
+        mb = microbatches[i] if (rank == 0 and microbatches is not None) else None
+        out = pipeline_forward(
+            mb, microbatch_shape, weight, bias, rank, world_size, group,
+        )
+        if rank == world_size - 1:
+            assert out is not None
+            outputs.append(out)
+    if rank == world_size - 1:
+        return torch.cat(outputs, dim=0)
+    return None
