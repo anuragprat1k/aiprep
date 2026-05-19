@@ -43,6 +43,11 @@ Work through them without AI tools — that's the interview constraint.
 | 21 | FSDP / ZeRO | ReduceScatter, AllGather, ZeRO-1/2/3 memory, FSDP forward/backward | 20 min |
 | 22 | Pipeline Parallelism | Layer assignment, GPipe schedule, bubble fraction | 15 min |
 | 23 | Vocab Parallel Cross Entropy | Distributed CE loss without all-gathering logits | 15 min |
+| 24 | Dist Primitives | Real gloo all_reduce, all_gather, reduce_scatter, broadcast | 15 min |
+| 25 | Dist Autograd | autograd.Function wrapping dist collectives (AllGather, ReduceScatter, DistLogSoftmax) | 20 min |
+| 26 | Dist Mesh & Loss | DP×CP process groups, distributed cross-entropy across a 2D mesh | 20 min |
+| 27 | Dist Vocab Parallel CE | Real dist vocab-parallel cross-entropy (upgrade of Ex 23) | 15 min |
+| 28 | Distributed Debug & Train | Debug buggy GPT + fix DDP training, train to convergence (NVIDIA-style) | 30 min |
 
 ### How to practice
 

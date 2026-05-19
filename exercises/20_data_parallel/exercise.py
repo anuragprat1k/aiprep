@@ -43,7 +43,8 @@ def ddp_broadcast_params(
         src: Source rank (typically 0).
         group: Process group.
     """
-    raise NotImplementedError()
+    for param in params:
+        dist.broadcast(param, src=src, group=group)
 
 
 def ddp_sync_gradients(
@@ -64,7 +65,9 @@ def ddp_sync_gradients(
         grads: Per-parameter gradient tensors on THIS rank. Modified in place.
         group: Process group to average over.
     """
-    raise NotImplementedError()
+    for grad in grads:
+        dist.all_reduce(grad, group=group)
+        grad.div_(dist.get_world_size(group=group))
 
 
 def ddp_step(
@@ -83,4 +86,6 @@ def ddp_step(
         lr: Learning rate.
         group: Process group.
     """
-    raise NotImplementedError()
+    ddp_sync_gradients(grads, group)
+    for param, grad in zip(params, grads):
+        param -= lr * grad

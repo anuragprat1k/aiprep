@@ -52,7 +52,14 @@ class AllGatherAutograd(torch.autograd.Function):
         Returns:
             Concatenated tensor from all ranks along dim.
         """
-        raise NotImplementedError("TODO: all_gather, cat, save ctx info")
+        ctx.rank = dist.get_rank(group)
+        ctx.dim = dim
+        ctx.world_size = world_size
+        
+        tensor_list = [torch.zeros_like(tensor) for _ in range(world_size)]
+        dist.all_gather(tensor_list, tensor, group=group)
+        return torch.cat(tensor_list, dim=dim)
+        
 
     @staticmethod
     def backward(
@@ -66,7 +73,8 @@ class AllGatherAutograd(torch.autograd.Function):
         Returns:
             Tuple of (grad for tensor, None, None, None) matching forward args.
         """
-        raise NotImplementedError("TODO: chunk grad_output, return local chunk")
+        chunks = grad_output.chunk(ctx.world_size, dim=ctx.dim)
+        return chunks[ctx.rank].contiguous(), None, None, None
 
 
 class ReduceScatterAutograd(torch.autograd.Function):
@@ -99,7 +107,15 @@ class ReduceScatterAutograd(torch.autograd.Function):
             This rank's chunk after reduction. Shape is tensor.shape with
             dim divided by world_size.
         """
-        raise NotImplementedError("TODO: chunk, reduce_scatter, save ctx info")
+        ctx.world_size = world_size
+        ctx.rank = dist.get_rank(group=group)
+        ctx.dim = dim
+        chunked = list(tensor.chunk(world_size, dim=dim))
+        chunked =[c.contiguous() for c in chunked]
+
+        output = torch.zeros_like(chunked[0])
+        dist.reduce_scatter(output, chunked, group=group)
+        return output
 
     @staticmethod
     def backward(
@@ -111,7 +127,10 @@ class ReduceScatterAutograd(torch.autograd.Function):
         Returns:
             Tuple of (grad for tensor, None, None, None).
         """
-        raise NotImplementedError("TODO: all_gather grad_output, cat")
+        tensor_list = [torch.zeros_like(grad_output) for _ in range(ctx.world_size)]
+        dist.all_gather(tensor_list, grad_output)
+        grad_input = torch.cat(tensor_list, dim=ctx.dim)
+        return grad_input, None, None, None
 
 
 class DistLogSoftmax(torch.autograd.Function):
@@ -150,8 +169,33 @@ class DistLogSoftmax(torch.autograd.Function):
 
         Returns:
             Local log-softmax values (same shape as logits).
+
+        softmax = e^x / sum (e^x)
+        log softmax = log (e^x) - log sum e^x = x - log sum e^x
+        x can blow up, what happens if we do x - xmax?
+        log softmax = x - xmax - log sum e ^ (x-xmax)
+        need xmax 
+        need sum e^(shifted_logits)
+        why does it work?
+        how is k = x - log sum e^x same as k1 = x - xmax - log sum e ^ (x-xmax)
+        s = e^x / sum (e^x) * e^-c / e^-c
+        = e^(x-c) / sum (e^(x-c))
+        log s = (x-c) - log sum (e^(x-c))
+
         """
-        raise NotImplementedError("TODO: implement distributed log-softmax forward")
+        ctx.world_size = dist.get_world_size(group=group)
+        ctx.group = group
+        ctx.dim = dim
+        logits_max = logits.max(dim=dim, keepdim=True).values
+        dist.all_reduce(logits_max, op=dist.ReduceOp.MAX)
+        shifted = logits - logits_max
+        local_sum_exp = shifted.exp().sum(dim=dim, keepdim=True)
+        dist.all_reduce(local_sum_exp, op=dist.ReduceOp.SUM)
+        logsoftmax = shifted - local_sum_exp.log()
+        softmax = shifted.exp() / local_sum_exp
+        ctx.save_for_backward(softmax)
+        return logsoftmax
+        
 
     @staticmethod
     def backward(
@@ -169,8 +213,14 @@ class DistLogSoftmax(torch.autograd.Function):
 
         Returns:
             Tuple of (grad for logits, None, None).
+        
+        grad_input = grad_output - softmax * grad_output.sum
         """
-        raise NotImplementedError("TODO: implement distributed log-softmax backward")
+        grad_output = grad_outputs[0]
+        softmax = ctx.saved_tensors[0]
+        grad_sum = grad_output.sum(dim=ctx.dim, keepdims=True)
+        dist.all_reduce(grad_sum, op=dist.ReduceOp.SUM, group=ctx.group)
+        return grad_output - softmax * grad_sum, None, None
 
 
 def compute_log_softmax(

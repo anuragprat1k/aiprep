@@ -28,6 +28,7 @@ from typing import Optional
 
 import torch
 import torch.distributed as dist
+import torch.nn.functional as F
 
 
 def column_parallel_linear(
@@ -54,7 +55,10 @@ def column_parallel_linear(
     Returns:
         This rank's output shard, shape (..., out_features // N).
     """
-    raise NotImplementedError()
+    y = x @ weight_shard.T 
+    if bias_shard is not None:
+        y = y + bias_shard
+    return y
 
 
 def row_parallel_linear(
@@ -82,7 +86,11 @@ def row_parallel_linear(
     Returns:
         Output tensor, shape (..., out_features). Identical on every rank.
     """
-    raise NotImplementedError()
+    output = x_shard @ weight_shard.T 
+    dist.all_reduce(output, group=group)
+    if bias is not None:
+        output = output + bias
+    return output
 
 
 def parallel_mlp(
@@ -110,4 +118,5 @@ def parallel_mlp(
     Returns:
         Output tensor, shape (..., d_model). Identical on every rank.
     """
-    raise NotImplementedError()
+    y_shard = F.gelu(column_parallel_linear(x, w1_shard, b1_shard, group))
+    return row_parallel_linear(y_shard, w2_shard, b2, group)

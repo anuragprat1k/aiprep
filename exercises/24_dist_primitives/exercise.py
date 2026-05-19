@@ -37,7 +37,8 @@ def do_all_reduce(
     Returns:
         The same tensor, now containing the reduced result on all ranks.
     """
-    raise NotImplementedError("TODO: call dist.all_reduce")
+    dist.all_reduce(tensor, op, group)
+    return tensor
 
 
 def do_all_gather(
@@ -58,7 +59,9 @@ def do_all_gather(
     Returns:
         List of world_size tensors, one from each rank.
     """
-    raise NotImplementedError("TODO: pre-allocate tensor_list, call dist.all_gather")
+    output = [torch.zeros_like(tensor) for _ in range(world_size)]
+    dist.all_gather(output, tensor, group)
+    return output
 
 
 def do_reduce_scatter(
@@ -81,7 +84,9 @@ def do_reduce_scatter(
     Returns:
         Output tensor (this rank's scattered chunk after reduction).
     """
-    raise NotImplementedError("TODO: pre-allocate output, call dist.reduce_scatter")
+    output = torch.zeros_like(input_list[0])
+    dist.reduce_scatter(output, input_list, group=group)
+    return output
 
 
 def do_broadcast(
@@ -102,7 +107,8 @@ def do_broadcast(
     Returns:
         The tensor, now containing the src rank's data on all ranks.
     """
-    raise NotImplementedError("TODO: call dist.broadcast with src=")
+    dist.broadcast(tensor, src, group)
+    return tensor
 
 
 def do_gather_and_scatter(
@@ -127,4 +133,9 @@ def do_gather_and_scatter(
     Returns:
         Tensor containing the sum of all ranks' inputs (same on every rank).
     """
-    raise NotImplementedError("TODO: compose all_gather + sum + broadcast")
+    tensor_list = [torch.zeros_like(tensor) for _ in range(world_size)]
+    dist.all_gather(tensor_list, tensor, group)
+    summed = torch.stack(tensor_list).sum(dim=0)
+    tensor.copy_(summed)
+    dist.broadcast(tensor, src=0, world_size=world_size)
+    return tensor

@@ -62,7 +62,13 @@ def fsdp_forward(
                 (retained so the caller can use it in backward; real FSDP
                 would free it as soon as the layer is done).
     """
-    raise NotImplementedError()
+    out_features, in_features = weight_shard.shape[0] * dist.get_world_size(group=group), x.shape[-1]
+    weight = torch.zeros(out_features, in_features)
+    dist.all_gather_into_tensor(weight, weight_shard, group=group)
+    y = x @ weight.T
+    if bias is not None:
+        y += bias
+    return y, weight
 
 
 def fsdp_backward(
@@ -86,4 +92,5 @@ def fsdp_backward(
             grad_weight_shard: this rank's shard of the reduce-scattered
                 grad_weight, shape (out_features // N, in_features).
     """
-    raise NotImplementedError()
+    grad_input = grad_output @ x
+    grad_weight_full = 

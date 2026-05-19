@@ -44,8 +44,16 @@ def vocab_parallel_log_sum_exp(
 
     Returns:
         log-sum-exp values, shape (batch_seq,). Same on every rank.
+    
+    log sum exp 
+    local_logs = B, S, V
     """
-    raise NotImplementedError("TODO: implement distributed log-sum-exp")
+    logits_max = local_logits.max(dim=-1, keepdim=True).values
+    dist.all_reduce(logits_max, op=dist.ReduceOp.MAX, group=group)
+    shifted = local_logits - logits_max
+    local_sum = shifted.exp().sum(dim=-1, keepdim=True)
+    dist.all_reduce(local_sum, group=group)
+    return (logits_max + local_sum.log()).squeeze(-1)
 
 
 def vocab_parallel_target_logits(
@@ -71,7 +79,12 @@ def vocab_parallel_target_logits(
     Returns:
         Target logit values, shape (batch_seq,). Same on every rank.
     """
-    raise NotImplementedError("TODO: implement distributed target logit extraction")
+    in_shard = (labels >= vocab_start_index) & (labels < vocab_start_index+shard_size) # only look for these 
+    local_indices = (labels - vocab_start_index).clamp(min=0, max=shard_size-1)
+    target_logits = local_logits.gather(dim=-1, index=local_indices.unsqueeze(-1)).squeeze(-1)
+    target_logits = target_logits * in_shard 
+    dist.all_reduce(target_logits, op=dist.ReduceOp.SUM, group=group)
+    return target_logits
 
 
 def vocab_parallel_cross_entropy(
@@ -98,5 +111,14 @@ def vocab_parallel_cross_entropy(
 
     Returns:
         Scalar loss tensor (mean over valid tokens). Same on every rank.
+
+        ce = - sum log p, where p = e^(x-c)/sume^(x-c), logp = x-c - log sum exp (x-c)
     """
-    raise NotImplementedError("TODO: compose lse and target logits, mask, return mean")
+    lse = vocab_parallel_log_sum_exp(local_logits, group=group)
+    target_logits = vocab_parallel_target_logits(local_logits, labels, vocab_start_index, shard_size, group) # B
+    mask = labels != ignore_index
+    loss_per_token = lse - target_logits
+    if mask.any():
+        return loss_per_token[mask].mean()
+    else:
+        return torch.tensor(0.0, device=local_logits.device)

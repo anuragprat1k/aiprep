@@ -71,7 +71,24 @@ def create_mesh_groups(
             - dp_rank: This rank's position in the DP dimension
             - cp_rank: This rank's position in the CP dimension
     """
-    raise NotImplementedError("TODO: create all groups (collective!), return this rank's groups")
+    assert world_size == dp_size * cp_size, f"world_size {world_size} must be dp_size * cp_size {dp_size*cp_size}"
+    dp_rank = rank // cp_size
+    cp_rank = rank % cp_size
+
+    dp_group, cp_group = None, None
+    for i in range(dp_size):
+        group_ranks = [i*cp_size + j for j in range(cp_size)]
+        g = dist.new_group(ranks=group_ranks)
+        if rank in group_ranks:
+            cp_group = g
+    
+    for i in range(cp_size):
+        group_ranks = [j*cp_size + i for j in range(dp_size)]
+        g = dist.new_group(ranks=group_ranks)
+        if rank in group_ranks:
+            dp_group = g
+
+    return dp_group, cp_group, dp_rank, cp_rank
 
 
 def compute_loss(
@@ -104,5 +121,34 @@ def compute_loss(
 
     Returns:
         LossResult with globally-consistent loss, accuracy, tokens_per_sequence.
+
+        ce = - sum logp 
+        logp = log (e^(x-c)) / sum (e^(x-c)) = x-c - log sum e^(x-c)
     """
-    raise NotImplementedError("TODO: implement distributed loss computation")
+    # local logp
+    logits_max = logits.max(dim=-1, keepdim=True).values
+    shifted = logits - logits_max
+    logp = shifted - shifted.exp().sum(dim=-1, keepdim=True).log() # B, cp_size, V
+
+    # mask
+    mask = labels != ignore_index
+    safe_labels = labels.clamp(min=0) # B, cp_size
+    target_logps = logp.gather(dim=-1, index=safe_labels.unsqueeze(-1)).squeeze(-1)
+    target_logps = target_logps[mask]
+
+    # local values
+    local_loss = - target_logps.sum()
+    local_acc = ((logp.argmax(dim=-1) == labels) & mask).sum()
+    local_tokens = mask.sum()
+
+    # reduce
+    for group in [cp_group, dp_group]:
+        dist.all_reduce(local_loss, group=group)
+        dist.all_reduce(local_acc, group=group)
+        dist.all_reduce(local_tokens, group=group)
+    
+    local_loss = local_loss / local_tokens
+    local_acc = local_acc / local_tokens
+    local_tokens = local_tokens / (logits.shape[0] * dist.get_world_size(dp_group))
+
+    return LossResult(local_loss, local_acc, local_tokens)
