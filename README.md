@@ -48,6 +48,10 @@ Work through them without AI tools — that's the interview constraint.
 | 26 | Dist Mesh & Loss | DP×CP process groups, distributed cross-entropy across a 2D mesh | 20 min |
 | 27 | Dist Vocab Parallel CE | Real dist vocab-parallel cross-entropy (upgrade of Ex 23) | 15 min |
 | 28 | Distributed Debug & Train | Debug buggy GPT + fix DDP training, train to convergence (NVIDIA-style) | 30 min |
+| 29 | Decoder-Only Transformer | Build GPT/LLaMA-style decoder (CausalSelfAttention + SwiGLU + RoPE + RMSNorm) | 25 min |
+| 30 | MoE Transformer | Decoder-only transformer with MoE FFN blocks | 20 min |
+| 31 | Hybrid Mamba-Transformer | Interleave Mamba SSM blocks with attention blocks | 20 min |
+| 32 | Atomic Torch Op Flash Cards | 26 one-liner drills: unsqueeze/broadcasting, repeat_interleave, gather/scatter, masked_fill, topk, cumsum | 10 min |
 
 ### How to practice
 
