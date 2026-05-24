@@ -97,6 +97,29 @@ python score.py
 
 This shows a scoreboard with problems solved per chapter. A problem counts as solved only when all its tests pass.
 
+#### Disable exercises you don't need
+
+You can skip chapters that are out of scope for your interview. Disabled exercises are shown in the scoreboard but excluded from all scoring totals.
+
+**One-off (single run):**
+```bash
+python score.py --disable 11 12 18 20 21 22
+```
+
+**Persistent (all runs):** create `disabled_exercises.txt` in the project root:
+
+```
+# Skip RL and distributed training — not in scope
+11
+12
+18
+20
+21
+22
+```
+
+CLI `--disable` flags are merged with the file at runtime, so you can maintain a base set in the file and add temporary overrides on the command line.
+
 #### Save or discard a session
 
 ```bash
